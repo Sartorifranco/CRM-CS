@@ -107,7 +107,7 @@ async function deliver(conversation: DeliverableConversation, content: string): 
     throw new Error('El contacto no tiene identificador de canal para enviar la respuesta');
   }
   if (conversation.channel.type === 'whatsapp') {
-    await whatsAppAdapter.sendMessage(conversation.tenantId, externalId, content);
+    await whatsAppAdapter.sendFromChannel(conversation.channel.id, externalId, content);
     return;
   }
   if (conversation.channel.type === 'webchat') {
@@ -191,7 +191,7 @@ export async function processAiReplyJob(
     await defer(job, token);
   }
   if (conversation.channel.type === 'whatsapp') {
-    const status = await whatsAppAdapter.getStatus(conversation.tenantId);
+    const status = await whatsAppAdapter.getChannelStatus(conversation.channel.id);
     if (status !== 'connected') {
       await defer(job, token);
     }

@@ -45,6 +45,8 @@ interface MessageBody {
 
 interface OutboundConversationBody {
   channel: 'whatsapp' | 'email';
+  /** Número o cuenta desde donde escribir, si hay varios del mismo tipo. */
+  channelId?: string;
   to: string;
   name?: string;
   subject?: string;
@@ -73,7 +75,7 @@ const conversationSelect = {
   lastMessageAt: true,
   escalationReason: true,
   escalatedAt: true,
-  channel: { select: { type: true } },
+  channel: { select: { type: true, name: true } },
   contact: { select: { id: true, name: true, externalId: true } },
   agentProfile: { select: { id: true, name: true, role: true } },
   tags: {
@@ -94,6 +96,8 @@ interface ConversationItem {
   id: string;
   status: ConversationRow['status'];
   channelType: ChannelType;
+  /** Nombre del número o cuenta ("Ventas"); vacío si no tiene. */
+  channelName: string;
   contact: {
     id: string;
     name: string;
@@ -165,6 +169,7 @@ function toConversationItem(row: ConversationRow): ConversationItem {
     id: row.id,
     status: row.status,
     channelType: row.channel.type,
+    channelName: row.channel.name,
     contact: {
       id: row.contact.id,
       name: row.contact.name,
@@ -360,6 +365,7 @@ export async function registerConversationRoutes(app: FastifyInstance): Promise<
           required: ['channel', 'to', 'content'],
           properties: {
             channel: { type: 'string', enum: [...OUTBOUND_CHANNELS] },
+            channelId: { type: 'string', format: 'uuid' },
             to: { type: 'string', minLength: 1, maxLength: 320 },
             name: { type: 'string', minLength: 1, maxLength: 200 },
             subject: { type: 'string', minLength: 1, maxLength: 200 },
@@ -408,8 +414,14 @@ export async function registerConversationRoutes(app: FastifyInstance): Promise<
       const subject = request.body.subject?.trim() || undefined;
 
       try {
+        const requestedChannelId = request.body.channelId;
         const channel = await prisma.channel.findFirst({
-          where: { tenantId, type: channelType },
+          where: {
+            tenantId,
+            type: channelType,
+            ...(requestedChannelId ? { id: requestedChannelId } : { status: 'connected' }),
+          },
+          orderBy: { id: 'asc' },
           select: { id: true, status: true, type: true },
         });
         if (!channel || channel.status !== 'connected') {

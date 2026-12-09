@@ -7237,3 +7237,22 @@ button.conv {
     content: attr(data-label);
   }
 }
+
+/* Varios números o cuentas del mismo canal */
+.channel-name-form {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.channel-name-form input {
+  flex: 1 1 14rem;
+}
+
+.channel-add {
+  align-self: flex-start;
+}
+
+.conv-channel-name {
+  color: var(--color-text-secondary);
+}

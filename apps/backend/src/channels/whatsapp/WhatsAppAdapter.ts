@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm } from 'fs/promises';
+import { mkdir, readdir, rename, rm, stat } from 'fs/promises';
 import path from 'path';
 import { toDataURL } from 'qrcode';
 import WhatsApp from 'whatsapp-web.js';
@@ -20,16 +20,46 @@ const MAX_REMEMBERED_SENT_IDS = 500;
 
 const SESSIONS_ROOT = path.resolve(__dirname, '../../../whatsapp-sessions');
 
-function sessionDataPath(tenantId: string): string {
-  if (!/^[-_\w]+$/.test(tenantId)) {
-    throw new Error('tenantId inválido para la sesión de WhatsApp');
+/** Carpeta de la sesión de un número. Antes había una por empresa, nombrada con el tenantId. */
+function sessionDataPath(id: string): string {
+  if (!/^[-_\w]+$/.test(id)) {
+    throw new Error('id inválido para la sesión de WhatsApp');
   }
-  const dataPath = path.resolve(SESSIONS_ROOT, tenantId);
+  const dataPath = path.resolve(SESSIONS_ROOT, id);
   const relative = path.relative(SESSIONS_ROOT, dataPath);
   if (relative.startsWith('..') || path.isAbsolute(relative)) {
-    throw new Error('tenantId inválido para la sesión de WhatsApp');
+    throw new Error('id inválido para la sesión de WhatsApp');
   }
   return dataPath;
+}
+
+async function exists(target: string): Promise<boolean> {
+  try {
+    await stat(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Con un solo número por empresa la sesión se guardaba en `whatsapp-sessions/<tenantId>`. El
+ * primer WhatsApp de la empresa la hereda, así no hay que volver a escanear el QR al actualizar.
+ */
+async function adoptLegacySession(tenantId: string, channelId: string): Promise<void> {
+  const target = sessionDataPath(channelId);
+  const legacy = sessionDataPath(tenantId);
+  if ((await exists(target)) || !(await exists(legacy))) {
+    return;
+  }
+  const first = await prisma.channel.findFirst({
+    where: { tenantId, type: 'whatsapp' },
+    orderBy: { id: 'asc' },
+    select: { id: true },
+  });
+  if (first?.id === channelId) {
+    await rename(legacy, target);
+  }
 }
 
 const CHROMIUM_LOCK_FILES = ['SingletonLock', 'SingletonSocket', 'SingletonCookie'];
@@ -84,11 +114,17 @@ function statusForDisconnect(reason: string): RuntimeStatus {
   return 'error';
 }
 
+/**
+ * Una sesión de whatsapp-web.js por número (canal). Una empresa puede tener varios números
+ * (ventas, administración…): todo el estado interno va por `channelId`, y cada canal recuerda de
+ * qué empresa es.
+ */
 export class WhatsAppAdapter implements ChannelAdapter {
   readonly type = 'whatsapp' as const;
 
   private readonly clients = new Map<string, WhatsApp.Client>();
-  private readonly channelIds = new Map<string, string>();
+  /** channelId → tenantId */
+  private readonly tenants = new Map<string, string>();
   private readonly statuses = new Map<string, RuntimeStatus>();
   private readonly qrCodes = new Map<string, string>();
   private readonly starting = new Map<string, Promise<void>>();
@@ -97,44 +133,63 @@ export class WhatsAppAdapter implements ChannelAdapter {
   private readonly ownHandlers: Array<(message: OwnMessage) => Promise<void>> = [];
   private readonly reconnectTimers = new Map<string, NodeJS.Timeout>();
   private readonly reconnectAttempts = new Map<string, number>();
-  /** Textos que Kora está mandando ahora, por tenant (todavía sin id de WhatsApp). */
+  /** Textos que se están mandando ahora por cada número (todavía sin id de WhatsApp). */
   private readonly sending = new Map<string, string[]>();
   private readonly sentIds = new Set<string>();
   private shuttingDown = false;
 
   async connect(tenantId: string, config: unknown): Promise<void> {
     const channelId = readChannelId(config);
-    this.cancelReconnect(tenantId);
-    const inflight = this.starting.get(tenantId);
+    this.tenants.set(channelId, tenantId);
+    this.cancelReconnect(channelId);
+    const inflight = this.starting.get(channelId);
     if (inflight) {
       await inflight;
-      this.channelIds.set(tenantId, channelId);
       return;
     }
 
     const start = this.startClient(tenantId, channelId);
-    this.starting.set(tenantId, start);
+    this.starting.set(channelId, start);
     try {
       await start;
     } finally {
-      this.starting.delete(tenantId);
+      this.starting.delete(channelId);
     }
   }
 
+  /** Desconecta todos los números de la empresa. */
   async disconnect(tenantId: string): Promise<void> {
-    this.cancelReconnect(tenantId);
-    await this.destroyClient(tenantId);
-    await this.persistStatus(tenantId, 'disconnected');
+    for (const channelId of this.channelsOf(tenantId)) {
+      await this.disconnectChannel(channelId);
+    }
   }
 
+  async disconnectChannel(channelId: string): Promise<void> {
+    this.cancelReconnect(channelId);
+    await this.destroyClient(channelId);
+    await this.persistStatus(channelId, 'disconnected');
+  }
+
+  /**
+   * Manda por el primer número conectado de la empresa. Para responder una conversación usar
+   * sendFromChannel: el cliente tiene que recibir la respuesta del mismo número al que escribió.
+   */
   async sendMessage(tenantId: string, externalContactId: string, content: string): Promise<void> {
-    const client = this.clients.get(tenantId);
-    if (!client || this.statuses.get(tenantId) !== 'connected') {
+    const channelId = this.channelsOf(tenantId).find((id) => this.statuses.get(id) === 'connected');
+    if (!channelId) {
       throw new Error('El cliente de WhatsApp no está conectado');
     }
-    const inFlight = this.sending.get(tenantId) ?? [];
+    await this.sendFromChannel(channelId, externalContactId, content);
+  }
+
+  async sendFromChannel(channelId: string, externalContactId: string, content: string): Promise<void> {
+    const client = this.clients.get(channelId);
+    if (!client || this.statuses.get(channelId) !== 'connected') {
+      throw new Error('El cliente de WhatsApp no está conectado');
+    }
+    const inFlight = this.sending.get(channelId) ?? [];
     inFlight.push(content);
-    this.sending.set(tenantId, inFlight);
+    this.sending.set(channelId, inFlight);
     try {
       const sent = await client.sendMessage(chatIdFor(externalContactId), content);
       this.rememberSent(sent?.id?._serialized);
@@ -149,15 +204,24 @@ export class WhatsAppAdapter implements ChannelAdapter {
     }
   }
 
+  /** `connected` si alguno de los números de la empresa lo está. */
   async getStatus(tenantId: string): Promise<RuntimeStatus> {
-    return this.statuses.get(tenantId) ?? 'disconnected';
+    const statuses = this.channelsOf(tenantId).map((id) => this.statuses.get(id) ?? 'disconnected');
+    if (statuses.includes('connected')) {
+      return 'connected';
+    }
+    return statuses[0] ?? 'disconnected';
+  }
+
+  async getChannelStatus(channelId: string): Promise<RuntimeStatus> {
+    return this.statuses.get(channelId) ?? 'disconnected';
   }
 
   onMessageReceived(handler: (message: IncomingMessage) => Promise<void>): void {
     this.handlers.push(handler);
   }
 
-  /** Mensajes que el negocio mandó desde su teléfono, no desde Kora. */
+  /** Mensajes que el negocio mandó desde su teléfono, no desde el CRM. */
   onOwnMessage(handler: (message: OwnMessage) => Promise<void>): void {
     this.ownHandlers.push(handler);
   }
@@ -170,6 +234,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
   async restoreSessions(): Promise<void> {
     const channels = await prisma.channel.findMany({
       where: { type: 'whatsapp', status: { in: ['connected', 'error'] } },
+      orderBy: { id: 'asc' },
       select: { id: true, tenantId: true },
     });
     for (const channel of channels) {
@@ -177,44 +242,50 @@ export class WhatsAppAdapter implements ChannelAdapter {
         return;
       }
       // Si alguien ya la conectó a mano mientras tanto, no se toca.
-      if (this.clients.has(channel.tenantId) || this.starting.has(channel.tenantId)) {
+      if (this.clients.has(channel.id) || this.starting.has(channel.id)) {
         continue;
       }
       try {
         await this.connect(channel.tenantId, { channelId: channel.id });
       } catch (error) {
-        console.error(`No se pudo restaurar WhatsApp de ${channel.tenantId}`, error);
-        this.scheduleReconnect(channel.tenantId);
+        console.error(`No se pudo restaurar el WhatsApp ${channel.id}`, error);
+        this.scheduleReconnect(channel.id);
       }
     }
   }
 
-  async getQrDataUrl(tenantId: string): Promise<string | null> {
-    const status = this.statuses.get(tenantId);
+  async getQrDataUrl(channelId: string): Promise<string | null> {
+    const status = this.statuses.get(channelId);
     if (status && status !== 'pending_qr') {
       return null;
     }
-    const cached = this.qrCodes.get(tenantId);
+    const cached = this.qrCodes.get(channelId);
     if (cached) {
       return cached;
     }
-    return readQr(tenantId);
+    return readQr(channelId);
   }
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
-    for (const tenantId of [...this.reconnectTimers.keys()]) {
-      this.cancelReconnect(tenantId);
+    for (const channelId of [...this.reconnectTimers.keys()]) {
+      this.cancelReconnect(channelId);
     }
     // No se guarda `disconnected`: ese estado es solo para quien desconectó a propósito, y
     // restoreSessions() necesita saber qué sesiones tiene que volver a levantar.
-    await Promise.all([...this.clients.keys()].map((tenantId) => this.destroyClient(tenantId)));
+    await Promise.all([...this.clients.keys()].map((channelId) => this.destroyClient(channelId)));
+  }
+
+  private channelsOf(tenantId: string): string[] {
+    return [...this.tenants.entries()]
+      .filter(([, owner]) => owner === tenantId)
+      .map(([channelId]) => channelId)
+      .sort();
   }
 
   private async startClient(tenantId: string, channelId: string): Promise<void> {
-    this.channelIds.set(tenantId, channelId);
-    const existing = this.clients.get(tenantId);
-    const status = this.statuses.get(tenantId);
+    const existing = this.clients.get(channelId);
+    const status = this.statuses.get(channelId);
     if (
       existing &&
       (status === 'connected' || status === 'pending_qr') &&
@@ -223,11 +294,11 @@ export class WhatsAppAdapter implements ChannelAdapter {
       return;
     }
     if (existing) {
-      await this.destroyClient(tenantId);
-      this.channelIds.set(tenantId, channelId);
+      await this.destroyClient(channelId);
     }
 
-    const dataPath = sessionDataPath(tenantId);
+    await adoptLegacySession(tenantId, channelId);
+    const dataPath = sessionDataPath(channelId);
     await mkdir(dataPath, { recursive: true });
     await clearChromiumLocks(dataPath);
 
@@ -239,16 +310,15 @@ export class WhatsAppAdapter implements ChannelAdapter {
       },
     });
 
-    this.clients.set(tenantId, client);
-    this.statuses.set(tenantId, 'disconnected');
-    this.bindClient(client, tenantId);
+    this.clients.set(channelId, client);
+    this.statuses.set(channelId, 'disconnected');
+    this.bindClient(client, channelId);
 
     try {
       await client.initialize();
     } catch (error) {
-      await this.destroyClient(tenantId);
-      this.channelIds.set(tenantId, channelId);
-      await this.persistStatus(tenantId, 'error');
+      await this.destroyClient(channelId);
+      await this.persistStatus(channelId, 'error');
       throw error;
     }
   }
@@ -260,40 +330,40 @@ export class WhatsAppAdapter implements ChannelAdapter {
     return client.pupBrowser.connected;
   }
 
-  private bindClient(client: WhatsApp.Client, tenantId: string): void {
+  private bindClient(client: WhatsApp.Client, channelId: string): void {
     client.on('qr', (qr: string) => {
-      void this.onQr(tenantId, qr).catch((error: unknown) => {
+      void this.onQr(channelId, qr).catch((error: unknown) => {
         console.error('No se pudo procesar el QR de WhatsApp', error);
       });
     });
 
     client.on('ready', () => {
-      this.reconnectAttempts.delete(tenantId);
-      void this.persistStatus(tenantId, 'connected').catch((error: unknown) => {
+      this.reconnectAttempts.delete(channelId);
+      void this.persistStatus(channelId, 'connected').catch((error: unknown) => {
         console.error('No se pudo marcar WhatsApp como conectado', error);
       });
     });
 
     client.on('auth_failure', () => {
-      void this.persistStatus(tenantId, 'error').catch((error: unknown) => {
+      void this.persistStatus(channelId, 'error').catch((error: unknown) => {
         console.error('No se pudo marcar el fallo de autenticación de WhatsApp', error);
       });
     });
 
     client.on('disconnected', (reason: WhatsApp.WAState | 'LOGOUT') => {
-      if (this.closing.has(tenantId) || this.clients.get(tenantId) !== client) {
+      if (this.closing.has(channelId) || this.clients.get(channelId) !== client) {
         return;
       }
       const status = statusForDisconnect(String(reason));
       void (async () => {
         try {
-          await this.persistStatus(tenantId, status);
+          await this.persistStatus(channelId, status);
           if (status === 'error') {
-            await this.destroyClient(tenantId);
-            this.scheduleReconnect(tenantId);
+            await this.destroyClient(channelId);
+            this.scheduleReconnect(channelId);
           } else {
             // Cerraron la sesión desde el teléfono: solo se arregla escaneando el QR de nuevo.
-            await notifyChannelDown(tenantId, 'WhatsApp');
+            await this.alertDown(channelId);
           }
         } catch (error) {
           console.error('No se pudo actualizar el estado de WhatsApp', error);
@@ -302,7 +372,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
     });
 
     client.on('message', (message: WhatsApp.Message) => {
-      void this.handleIncoming(tenantId, message).catch((error: unknown) => {
+      void this.handleIncoming(channelId, message).catch((error: unknown) => {
         console.error('No se pudo procesar un mensaje de WhatsApp', error);
       });
     });
@@ -311,40 +381,52 @@ export class WhatsAppAdapter implements ChannelAdapter {
       if (!message.fromMe) {
         return;
       }
-      void this.handleOwnMessage(tenantId, message).catch((error: unknown) => {
+      void this.handleOwnMessage(channelId, message).catch((error: unknown) => {
         console.error('No se pudo procesar un mensaje propio de WhatsApp', error);
       });
     });
   }
 
-  private async onQr(tenantId: string, qr: string): Promise<void> {
+  private async alertDown(channelId: string): Promise<void> {
+    const tenantId = this.tenants.get(channelId);
+    if (!tenantId) {
+      return;
+    }
+    const channel = await prisma.channel
+      .findFirst({ where: { id: channelId, tenantId }, select: { name: true } })
+      .catch(() => null);
+    const name = channel?.name?.trim();
+    await notifyChannelDown(tenantId, name ? `WhatsApp (${name})` : 'WhatsApp');
+  }
+
+  private async onQr(channelId: string, qr: string): Promise<void> {
     const dataUrl = await toDataURL(qr);
-    this.qrCodes.set(tenantId, dataUrl);
-    this.statuses.set(tenantId, 'pending_qr');
+    this.qrCodes.set(channelId, dataUrl);
+    this.statuses.set(channelId, 'pending_qr');
     try {
-      await saveQr(tenantId, dataUrl);
+      await saveQr(channelId, dataUrl);
     } catch (error) {
       console.error('No se pudo guardar el QR de WhatsApp en Redis', error);
     }
-    await this.writeStatus(tenantId, 'pending_qr');
+    await this.writeStatus(channelId, 'pending_qr');
   }
 
-  private async persistStatus(tenantId: string, status: RuntimeStatus): Promise<void> {
-    this.statuses.set(tenantId, status);
+  private async persistStatus(channelId: string, status: RuntimeStatus): Promise<void> {
+    this.statuses.set(channelId, status);
     if (status !== 'pending_qr') {
-      this.qrCodes.delete(tenantId);
+      this.qrCodes.delete(channelId);
       try {
-        await clearQr(tenantId);
+        await clearQr(channelId);
       } catch (error) {
         console.error('No se pudo borrar el QR de WhatsApp en Redis', error);
       }
     }
-    await this.writeStatus(tenantId, status);
+    await this.writeStatus(channelId, status);
   }
 
-  private async writeStatus(tenantId: string, status: RuntimeStatus): Promise<void> {
-    const channelId = this.channelIds.get(tenantId);
-    if (!channelId) {
+  private async writeStatus(channelId: string, status: RuntimeStatus): Promise<void> {
+    const tenantId = this.tenants.get(channelId);
+    if (!tenantId) {
       return;
     }
     await prisma.channel.updateMany({
@@ -353,11 +435,11 @@ export class WhatsAppAdapter implements ChannelAdapter {
     });
   }
 
-  private async handleIncoming(tenantId: string, message: WhatsApp.Message): Promise<void> {
+  private async handleIncoming(channelId: string, message: WhatsApp.Message): Promise<void> {
     if (message.fromMe || message.isStatus || !isPersonChat(message.from)) {
       return;
     }
-    const incoming = await this.toMessage(tenantId, message, message.from);
+    const incoming = await this.toMessage(channelId, message, message.from);
     if (!incoming) {
       return;
     }
@@ -371,19 +453,19 @@ export class WhatsAppAdapter implements ChannelAdapter {
     }
   }
 
-  private async handleOwnMessage(tenantId: string, message: WhatsApp.Message): Promise<void> {
+  private async handleOwnMessage(channelId: string, message: WhatsApp.Message): Promise<void> {
     if (message.isStatus || !isPersonChat(message.to)) {
       return;
     }
     const id = message.id._serialized;
-    if (this.sentIds.has(id) || this.sending.get(tenantId)?.includes(message.body ?? '')) {
+    if (this.sentIds.has(id) || this.sending.get(channelId)?.includes(message.body ?? '')) {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, OWN_MESSAGE_GRACE_MS));
     if (this.sentIds.has(id)) {
       return;
     }
-    const own = await this.toMessage(tenantId, message, message.to);
+    const own = await this.toMessage(channelId, message, message.to);
     if (!own) {
       return;
     }
@@ -393,19 +475,19 @@ export class WhatsAppAdapter implements ChannelAdapter {
   }
 
   private async toMessage(
-    tenantId: string,
+    channelId: string,
     message: WhatsApp.Message,
     chatId: string,
   ): Promise<IncomingMessage | null> {
-    const channelId = this.channelIds.get(tenantId);
+    const tenantId = this.tenants.get(channelId);
     const contentType = contentTypeOf(message);
-    if (!channelId || !contentType) {
+    if (!tenantId || !contentType) {
       return null;
     }
     return {
       tenantId,
       channelId,
-      externalContactId: contactIdFromChat(chatId, await this.phoneChatId(tenantId, chatId)),
+      externalContactId: contactIdFromChat(chatId, await this.phoneChatId(channelId, chatId)),
       content: readableBody(message, contentType),
       contentType,
       externalMessageId: message.id._serialized,
@@ -414,12 +496,12 @@ export class WhatsAppAdapter implements ChannelAdapter {
   }
 
   /** Teléfono detrás de un id privado (`@lid`), si WhatsApp lo informa. */
-  private async phoneChatId(tenantId: string, chatId: string): Promise<string | null> {
+  private async phoneChatId(channelId: string, chatId: string): Promise<string | null> {
     if (!chatId.endsWith('@lid')) {
       return null;
     }
     // No todas las versiones de whatsapp-web.js traen este método (ni sus tipos).
-    const client = this.clients.get(tenantId) as unknown as
+    const client = this.clients.get(channelId) as unknown as
       | { getContactLidAndPhone?: (ids: string[]) => Promise<Array<{ pn?: string }>> }
       | undefined;
     if (typeof client?.getContactLidAndPhone !== 'function') {
@@ -455,50 +537,50 @@ export class WhatsAppAdapter implements ChannelAdapter {
     }
   }
 
-  private cancelReconnect(tenantId: string): void {
-    const timer = this.reconnectTimers.get(tenantId);
+  private cancelReconnect(channelId: string): void {
+    const timer = this.reconnectTimers.get(channelId);
     if (timer) {
       clearTimeout(timer);
-      this.reconnectTimers.delete(tenantId);
+      this.reconnectTimers.delete(channelId);
     }
   }
 
-  private scheduleReconnect(tenantId: string): void {
-    const channelId = this.channelIds.get(tenantId);
-    if (this.shuttingDown || !channelId || this.reconnectTimers.has(tenantId)) {
+  private scheduleReconnect(channelId: string): void {
+    const tenantId = this.tenants.get(channelId);
+    if (this.shuttingDown || !tenantId || this.reconnectTimers.has(channelId)) {
       return;
     }
-    const attempt = this.reconnectAttempts.get(tenantId) ?? 0;
-    this.reconnectAttempts.set(tenantId, attempt + 1);
+    const attempt = this.reconnectAttempts.get(channelId) ?? 0;
+    this.reconnectAttempts.set(channelId, attempt + 1);
     if (attempt === ALERT_AFTER_ATTEMPTS) {
-      void notifyChannelDown(tenantId, 'WhatsApp');
+      void this.alertDown(channelId);
     }
     const delay = RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)];
     const timer = setTimeout(() => {
-      this.reconnectTimers.delete(tenantId);
+      this.reconnectTimers.delete(channelId);
       this.connect(tenantId, { channelId }).catch((error: unknown) => {
-        console.error(`Falló la reconexión de WhatsApp de ${tenantId}`, error);
-        this.scheduleReconnect(tenantId);
+        console.error(`Falló la reconexión del WhatsApp ${channelId}`, error);
+        this.scheduleReconnect(channelId);
       });
     }, delay);
     timer.unref?.();
-    this.reconnectTimers.set(tenantId, timer);
+    this.reconnectTimers.set(channelId, timer);
   }
 
-  private async destroyClient(tenantId: string): Promise<void> {
-    const client = this.clients.get(tenantId);
-    this.clients.delete(tenantId);
-    this.qrCodes.delete(tenantId);
+  private async destroyClient(channelId: string): Promise<void> {
+    const client = this.clients.get(channelId);
+    this.clients.delete(channelId);
+    this.qrCodes.delete(channelId);
     if (!client) {
       return;
     }
-    this.closing.add(tenantId);
+    this.closing.add(channelId);
     try {
       await client.destroy();
     } catch (error) {
       console.error('No se pudo destruir el cliente de WhatsApp', error);
     } finally {
-      this.closing.delete(tenantId);
+      this.closing.delete(channelId);
     }
   }
 }

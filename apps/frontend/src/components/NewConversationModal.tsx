@@ -27,7 +27,8 @@ export function NewConversationModal({ open, onClose, onCreated }: NewConversati
   const toast = useToast()
   const [channels, setChannels] = useState<Channel[]>([])
   const [loadingChannels, setLoadingChannels] = useState(false)
-  const [channel, setChannel] = useState<OutboundChannel | ''>('')
+  // Id del número o cuenta elegido: puede haber varios WhatsApp.
+  const [channelId, setChannelId] = useState('')
   const [to, setTo] = useState('')
   const [name, setName] = useState('')
   const [subject, setSubject] = useState('')
@@ -43,6 +44,8 @@ export function NewConversationModal({ open, onClose, onCreated }: NewConversati
       ),
     [channels],
   )
+  const channel: OutboundChannel | '' =
+    outboundChannels.find((item) => item.id === channelId)?.type ?? ''
 
   useEffect(() => {
     if (!open) {
@@ -61,12 +64,9 @@ export function NewConversationModal({ open, onClose, onCreated }: NewConversati
           (item) =>
             (item.type === 'whatsapp' || item.type === 'email') && item.status === 'connected',
         )
-        setChannel((current) => {
-          if (current && connected.some((item) => item.type === current)) {
-            return current
-          }
-          return (connected[0]?.type as OutboundChannel | undefined) ?? ''
-        })
+        setChannelId((current) =>
+          current && connected.some((item) => item.id === current) ? current : (connected[0]?.id ?? ''),
+        )
       })
       .catch((caught: unknown) => {
         if (!cancelled) {
@@ -113,6 +113,7 @@ export function NewConversationModal({ open, onClose, onCreated }: NewConversati
     try {
       const conversation = await createOutboundConversation<Conversation>({
         channel,
+        channelId,
         to: trimmedTo,
         content: trimmedContent,
         ...(name.trim() ? { name: name.trim() } : {}),
@@ -149,13 +150,14 @@ export function NewConversationModal({ open, onClose, onCreated }: NewConversati
             <span>Canal</span>
             <select
               className="select"
-              value={channel}
-              onChange={(event) => setChannel(event.target.value as OutboundChannel)}
+              value={channelId}
+              onChange={(event) => setChannelId(event.target.value)}
               required
             >
               {outboundChannels.map((item) => (
-                <option key={item.id} value={item.type}>
+                <option key={item.id} value={item.id}>
                   {CHANNEL_LABEL[item.type]}
+                  {item.name ? ` · ${item.name}` : ''}
                 </option>
               ))}
             </select>

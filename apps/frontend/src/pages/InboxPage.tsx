@@ -64,6 +64,8 @@ export interface Conversation {
   id: string
   status: 'bot' | 'needs_human' | 'human' | 'closed'
   channelType: 'whatsapp' | 'email' | 'webchat' | 'telegram'
+  /** Número o cuenta por donde entró ("Ventas"); vacío si no tiene nombre. */
+  channelName?: string
   contact: Contact
   assignedUserId: string | null
   lastMessageAt: string | null

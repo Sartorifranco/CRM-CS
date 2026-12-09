@@ -518,7 +518,10 @@ export function ChatView({
         <div className="chat-title">
           <h2 className="h2">{contactLabel}</h2>
           <div className="chat-sub">
-            <span>{statusLine}</span>
+            <span>
+              {statusLine}
+              {conversation.channelName ? ` · ${conversation.channelName}` : ''}
+            </span>
           {conversationTags.map((tag) => (
             <TagChip
               key={tag.id}

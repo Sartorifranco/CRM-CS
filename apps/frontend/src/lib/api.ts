@@ -238,9 +238,20 @@ export async function confirmPasswordReset(token: string, newPassword: string): 
   })
 }
 
-export async function disconnectWhatsApp(): Promise<{ channelId: string; status: string }> {
+export async function disconnectWhatsApp(
+  channelId?: string,
+): Promise<{ channelId: string; status: string }> {
   return apiFetch<{ channelId: string; status: string }>('/channels/whatsapp/disconnect', {
     method: 'POST',
+    body: JSON.stringify(channelId ? { channelId } : {}),
+  })
+}
+
+/** Nombre que ve el equipo para distinguir números o cuentas del mismo tipo. */
+export async function renameChannel(channelId: string, name: string): Promise<Channel> {
+  return apiFetch<Channel>(`/channels/${channelId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name }),
   })
 }
 
@@ -298,6 +309,8 @@ export async function disconnectTelegram(): Promise<{ channelId: string; status:
 export interface Channel {
   id: string
   type: 'whatsapp' | 'email' | 'webchat' | 'telegram'
+  /** "Ventas", "Administración"… vacío si no tiene. */
+  name?: string
   status: 'disconnected' | 'pending_qr' | 'connected' | 'error'
   greeting?: string
   accentColor?: string
@@ -1068,6 +1081,7 @@ export function getTasks(query?: {
 
 export interface OutboundConversationInput {
   channel: 'whatsapp' | 'email'
+  channelId?: string
   to: string
   name?: string
   subject?: string
