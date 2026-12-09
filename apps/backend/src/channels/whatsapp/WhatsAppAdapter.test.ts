@@ -36,14 +36,14 @@ function connected() {
   const client = new FakeClient();
   const internals = adapter as unknown as {
     clients: Map<string, unknown>;
-    channelIds: Map<string, string>;
+    tenants: Map<string, string>;
     statuses: Map<string, string>;
-    bindClient(client: unknown, tenantId: string): void;
+    bindClient(client: unknown, channelId: string): void;
   };
-  internals.clients.set('t1', client);
-  internals.channelIds.set('t1', 'c1');
-  internals.statuses.set('t1', 'connected');
-  internals.bindClient(client, 't1');
+  internals.clients.set('c1', client);
+  internals.tenants.set('c1', 't1');
+  internals.statuses.set('c1', 'connected');
+  internals.bindClient(client, 'c1');
   const received: IncomingMessage[] = [];
   const own: IncomingMessage[] = [];
   adapter.onMessageReceived(async (message) => void received.push(message));
@@ -80,6 +80,35 @@ describe('WhatsAppAdapter', () => {
     client.emit('message_create', ownMessage('tel-2', '1203@g.us', 'mensaje a un grupo'));
     await wait(3_200);
     assert.deepEqual(own.map((message) => message.content), ['Hola, soy Franco']);
+  });
+
+  it('cada número contesta por su propia sesión', async () => {
+    const { adapter, client, received } = connected();
+    const second = new FakeClient();
+    const internals = adapter as unknown as {
+      clients: Map<string, unknown>;
+      tenants: Map<string, string>;
+      statuses: Map<string, string>;
+      bindClient(client: unknown, channelId: string): void;
+    };
+    internals.clients.set('c2', second);
+    internals.tenants.set('c2', 't1');
+    internals.statuses.set('c2', 'connected');
+    internals.bindClient(second, 'c2');
+
+    second.emit('message', incoming('m2', '5493513333333@c.us', 'hola administración'));
+    await wait(20);
+    assert.equal(received[0]?.channelId, 'c2');
+    assert.equal(received[0]?.tenantId, 't1');
+
+    await adapter.sendFromChannel('c2', '5493513333333', 'Te respondo desde administración');
+    assert.equal(client.sent.length, 0);
+    assert.equal(second.sent[0]?.[1], 'Te respondo desde administración');
+
+    internals.statuses.set('c1', 'error');
+    assert.equal(await adapter.getStatus('t1'), 'connected');
+    assert.equal(await adapter.getChannelStatus('c1'), 'error');
+    await assert.rejects(adapter.sendFromChannel('c1', '5493513333333', 'x'));
   });
 
   it('al apagar el proceso no marca el canal como desconectado', async () => {

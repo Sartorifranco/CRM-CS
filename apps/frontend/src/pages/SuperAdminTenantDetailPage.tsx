@@ -33,6 +33,7 @@ const CHANNEL_LABELS = {
   email: 'Email',
   webchat: 'Chat web',
   telegram: 'Telegram',
+  mercadolibre: 'Mercado Libre',
 } as const
 
 const CHANNEL_STATUS_LABELS = {

@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ApiError, apiFetch } from '../lib/api.ts'
-import { WhatsAppSettings } from '../components/WhatsAppSettings.tsx'
+import { WhatsAppNumbers } from '../components/WhatsAppSettings.tsx'
 import { EmailSettings } from '../components/EmailSettings.tsx'
 import { WebChatSettings } from '../components/WebChatSettings.tsx'
 import { TelegramSettings } from '../components/TelegramSettings.tsx'
+import { MercadoLibreSettings } from '../components/MercadoLibreSettings.tsx'
 import { AgentProfilesSettings } from '../components/AgentProfilesSettings.tsx'
 import { TeamSettings } from '../components/TeamSettings.tsx'
 import { AccountSettings } from '../components/AccountSettings.tsx'
@@ -15,7 +16,10 @@ import { CustomActionsSettings } from '../components/CustomActionsSettings.tsx'
 
 export interface Channel {
   id: string
-  type: 'whatsapp' | 'email' | 'webchat' | 'telegram'
+  type: 'whatsapp' | 'email' | 'webchat' | 'telegram' | 'mercadolibre'
+  /** "Ventas", "Administración"… vacío si no tiene. */
+  name?: string
+  account?: string
   greeting?: string
   accentColor?: string
   status: 'disconnected' | 'pending_qr' | 'connected' | 'error'
@@ -54,10 +58,11 @@ export function SettingsPage() {
       setActiveTab(requestedTab)
     }
   }, [requestedTab])
-  const [whatsappChannel, setWhatsappChannel] = useState<Channel | null>(null)
+  const [whatsappChannels, setWhatsappChannels] = useState<Channel[]>([])
   const [emailChannel, setEmailChannel] = useState<Channel | null>(null)
   const [webChatChannel, setWebChatChannel] = useState<Channel | null>(null)
   const [telegramChannel, setTelegramChannel] = useState<Channel | null>(null)
+  const [mercadoLibreChannels, setMercadoLibreChannels] = useState<Channel[]>([])
   const [loadingError, setLoadingError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
@@ -66,10 +71,11 @@ export function SettingsPage() {
     setLoadingError(null)
     try {
       const channels = await apiFetch<Channel[]>('/channels')
-      setWhatsappChannel(channels.find((c) => c.type === 'whatsapp') || null)
+      setWhatsappChannels(channels.filter((c) => c.type === 'whatsapp'))
       setEmailChannel(channels.find((c) => c.type === 'email') || null)
       setWebChatChannel(channels.find((c) => c.type === 'webchat') || null)
       setTelegramChannel(channels.find((c) => c.type === 'telegram') || null)
+      setMercadoLibreChannels(channels.filter((c) => c.type === 'mercadolibre'))
     } catch (caught) {
       setLoadingError(
         caught instanceof ApiError
@@ -88,13 +94,28 @@ export function SettingsPage() {
 
   const handleChannelUpdate = useCallback((updatedChannel: Channel) => {
     if (updatedChannel.type === 'whatsapp') {
-      setWhatsappChannel(updatedChannel)
+      // Puede haber varios números: se actualiza el que corresponde o se agrega al final.
+      setWhatsappChannels((current) =>
+        current.some((channel) => channel.id === updatedChannel.id)
+          ? current.map((channel) =>
+              channel.id === updatedChannel.id ? { ...channel, ...updatedChannel } : channel,
+            )
+          : [...current, updatedChannel],
+      )
     } else if (updatedChannel.type === 'email') {
       setEmailChannel(updatedChannel)
     } else if (updatedChannel.type === 'webchat') {
       setWebChatChannel(updatedChannel)
     } else if (updatedChannel.type === 'telegram') {
       setTelegramChannel(updatedChannel)
+    } else if (updatedChannel.type === 'mercadolibre') {
+      setMercadoLibreChannels((current) =>
+        current.some((channel) => channel.id === updatedChannel.id)
+          ? current.map((channel) =>
+              channel.id === updatedChannel.id ? { ...channel, ...updatedChannel } : channel,
+            )
+          : [...current, updatedChannel],
+      )
     }
   }, [])
 
@@ -144,10 +165,11 @@ export function SettingsPage() {
               id="settings-panel-channels"
               aria-labelledby="settings-tab-channels"
             >
-              <WhatsAppSettings channel={whatsappChannel} onChannelUpdate={handleChannelUpdate} />
+              <WhatsAppNumbers channels={whatsappChannels} onChannelUpdate={handleChannelUpdate} />
               <EmailSettings channel={emailChannel} onChannelUpdate={handleChannelUpdate} />
               <WebChatSettings channel={webChatChannel} onChannelUpdate={handleChannelUpdate} />
               <TelegramSettings channel={telegramChannel} onChannelUpdate={handleChannelUpdate} />
+              <MercadoLibreSettings channels={mercadoLibreChannels} onChannelUpdate={handleChannelUpdate} />
             </div>
           </div>
           <div hidden={activeTab !== 'agents'}>

@@ -475,6 +475,11 @@ textarea {
   background: #2AABEE;
 }
 
+.ch-ml {
+  color: #2D3277;
+  background: #FFE600;
+}
+
 .ch-em {
   background: #141410;
 }
@@ -7235,5 +7240,364 @@ button.conv {
     color: var(--color-text-secondary);
     font-size: 12.5px;
     content: attr(data-label);
+  }
+}
+
+/* Varios números o cuentas del mismo canal */
+.ml-steps {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--color-ink-2);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.ml-steps code {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.channel-name-form {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.channel-name-form input {
+  flex: 1 1 14rem;
+}
+
+.channel-add {
+  align-self: flex-start;
+}
+
+.conv-channel-name {
+  color: var(--color-text-secondary);
+}
+
+/* Presupuestos */
+.modal-panel.quote-modal {
+  width: min(46rem, 100%);
+  max-height: min(48rem, calc(100vh - 2rem));
+}
+
+.quote-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.quote-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.quote-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quote-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5rem 8.5rem 2rem;
+  gap: 6px;
+  align-items: center;
+}
+
+.quote-row-head {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.quote-row .input {
+  min-width: 0;
+}
+
+.quote-row-remove {
+  padding: 0;
+  width: 2rem;
+}
+
+.quote-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.quote-table td {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.quote-table td.num,
+.public-quote-table .num {
+  text-align: right;
+  white-space: nowrap;
+  padding-left: var(--space-3);
+}
+
+.quote-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.quote-discount {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.quote-discount .input {
+  width: 4rem;
+}
+
+.quote-total {
+  font-size: var(--font-lg);
+}
+
+.quote-valid-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quote-valid-input .input {
+  width: 5.5rem;
+}
+
+.quote-notes {
+  white-space: pre-wrap;
+  margin: 0;
+}
+
+.quote-meta {
+  margin: 0;
+  font-size: 13px;
+}
+
+.quote-reject {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quote-reject .input {
+  flex: 1 1 16rem;
+}
+
+.quote-actions {
+  flex-wrap: wrap;
+}
+
+.quote-picker {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quote-picker button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.quote-picker button:hover {
+  border-color: var(--color-ink-2);
+}
+
+.quote-stats .stat {
+  appearance: none;
+  margin: 0;
+  background: none;
+  border: 0 solid var(--color-border);
+  border-radius: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quote-stats .stat + .stat {
+  border-left-width: 1px;
+}
+
+@media (max-width: 1024px) {
+  .quote-stats .stat:nth-child(3) {
+    border-left-width: 0;
+  }
+
+  .quote-stats .stat:nth-child(n + 3) {
+    border-top-width: 1px;
+  }
+}
+
+@media (max-width: 560px) {
+  .quote-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .quote-stats .stat {
+    padding: 14px 12px 14px 0;
+  }
+
+  .quote-stats .stat:nth-child(even) {
+    padding-left: 12px;
+    border-left-width: 1px;
+  }
+
+  .quote-stats .stat .value {
+    font-size: 30px;
+    min-height: 0;
+    margin: 6px 0 4px;
+  }
+}
+
+.stat.stat-alert .value {
+  color: var(--color-red, #b42318);
+}
+
+.quote-list tr.is-clickable {
+  cursor: pointer;
+}
+
+.quote-deal {
+  font-size: 12.5px;
+}
+
+.deal-quote-row {
+  display: grid;
+  grid-template-columns: 4rem 1fr auto;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .quote-row {
+    grid-template-columns: 4rem minmax(0, 1fr) 2rem;
+  }
+
+  .quote-row > input:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .quote-row-head {
+    display: none;
+  }
+}
+
+/* Página pública del presupuesto */
+.public-quote {
+  min-height: 100vh;
+  padding: var(--space-5) var(--space-3);
+  background: var(--color-bg, #f6f5f1);
+}
+
+.public-quote-sheet {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: var(--space-5);
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.public-quote-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 2px solid var(--color-ink, #12141a);
+}
+
+.public-quote-head h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.public-quote-number {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.public-quote-table {
+  width: 100%;
+  margin: var(--space-3) 0;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.public-quote-table th {
+  text-align: left;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  border-bottom: 1px solid var(--color-border);
+  padding: 6px 0;
+}
+
+.public-quote-table td {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: top;
+}
+
+.public-quote-table tfoot td {
+  border-bottom: 0;
+}
+
+.public-quote-total td {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.public-quote-notes {
+  white-space: pre-wrap;
+}
+
+.public-quote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+@media print {
+  .public-quote {
+    padding: 0;
+    background: #fff;
+  }
+
+  .public-quote-sheet {
+    border: 0;
+    padding: 0;
+  }
+
+  .public-quote-actions {
+    display: none;
   }
 }

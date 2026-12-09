@@ -4,6 +4,7 @@ import { prisma } from '../db/prisma';
 import { redisUrl } from '../lib/redis';
 import { EMAIL_POLL_QUEUE, type EmailPollJobData } from '../queues/email';
 import { TELEGRAM_POLL_QUEUE, type TelegramPollJobData } from '../queues/telegram';
+import { MERCADOLIBRE_POLL_QUEUE, type MercadoLibrePollJobData } from '../queues/mercadolibre';
 import {
   STORE_NOTIFY_EMAIL_QUEUE,
   type StoreNotifyJobData,
@@ -14,6 +15,7 @@ import {
 } from '../queues/outbound-message';
 import { emailAdapter } from '../channels/email/EmailAdapter';
 import { pollTelegramChannel } from '../channels/telegram/poll';
+import { pollMercadoLibreChannel } from '../channels/mercadolibre/poll';
 import { registerMessageRouter } from '../channels/message-router';
 import { startAiReplyWorker } from './ai-reply.worker';
 import { startCampaignWorker } from './campaign.worker';
@@ -147,8 +149,41 @@ outboundEmailWorker.on('error', (error: Error) => {
   console.error('Worker outbound-email:', error.message);
 });
 
+// Mercado Libre: preguntas y mensajes de postventa, de a una cuenta por vez.
+const mercadoLibreWorker = new Worker<MercadoLibrePollJobData>(
+  MERCADOLIBRE_POLL_QUEUE,
+  async (job) => {
+    const tenantId = job.data?.tenantId;
+    const channelId = job.data?.channelId;
+    if (!tenantId || !channelId) {
+      console.error('Job de mercadolibre incompleto');
+      return;
+    }
+    try {
+      await pollMercadoLibreChannel({ tenantId, channelId });
+    } catch (error) {
+      console.error(
+        'mercadolibre-poll no pudo completar el ciclo',
+        error instanceof Error ? error.message : error,
+      );
+    }
+  },
+  {
+    connection: {
+      url: redisUrl(),
+      maxRetriesPerRequest: null,
+    },
+    concurrency: 1,
+  },
+);
+
+mercadoLibreWorker.on('error', (error: Error) => {
+  console.error('Worker mercadolibre-poll:', error.message);
+});
+
 const aiReplyWorker = startAiReplyWorker('email');
 const telegramAiReplyWorker = startAiReplyWorker('telegram');
+const mercadoLibreAiReplyWorker = startAiReplyWorker('mercadolibre');
 const campaignWorker = startCampaignWorker();
 
 let shuttingDown = false;
@@ -162,6 +197,8 @@ async function shutdown(): Promise<void> {
   clearInterval(billingTimer);
   await campaignWorker.close();
   await telegramAiReplyWorker.close();
+  await mercadoLibreAiReplyWorker.close();
+  await mercadoLibreWorker.close();
   await aiReplyWorker.close();
   await outboundEmailWorker.close();
   await storeNotifyEmailWorker.close();
@@ -179,5 +216,5 @@ process.on('SIGTERM', () => {
 });
 
 console.log(
-  'Worker de email escuchando email-poll, telegram-poll, campaign-send, store-notify-email y outbound-email; ciclo de pedidos cada 2 min; billing cada 10 min',
+  'Worker de email escuchando email-poll, telegram-poll, mercadolibre-poll, campaign-send, store-notify-email y outbound-email; ciclo de pedidos cada 2 min; billing cada 10 min',
 );

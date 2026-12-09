@@ -5,6 +5,7 @@ import { AIEngineService, type GenerateReplyResult } from '../ai/AIEngineService
 import { warnTrialAiProviderOnce } from '../ai/openai-compatible';
 import { emailAdapter } from '../channels/email/EmailAdapter';
 import { telegramAdapter } from '../channels/telegram/TelegramAdapter';
+import { mercadoLibreAdapter } from '../channels/mercadolibre/MercadoLibreAdapter';
 import { webChatAdapter } from '../channels/webchat/WebChatAdapter';
 import { whatsAppAdapter } from '../channels/whatsapp/WhatsAppAdapter';
 import { prisma } from '../db/prisma';
@@ -33,7 +34,7 @@ export const MAX_AI_REPLIES_PER_CONVERSATION_HOUR = 25;
  */
 export const MAX_AI_REPLIES_PER_PLAN_CONVERSATION = 20;
 
-export type AiReplyScope = 'all' | 'whatsapp' | 'email' | 'telegram';
+export type AiReplyScope = 'all' | 'whatsapp' | 'email' | 'telegram' | 'mercadolibre';
 
 interface AiReplyDependencies {
   generateReply?: (conversationId: string) => Promise<GenerateReplyResult>;
@@ -107,7 +108,7 @@ async function deliver(conversation: DeliverableConversation, content: string): 
     throw new Error('El contacto no tiene identificador de canal para enviar la respuesta');
   }
   if (conversation.channel.type === 'whatsapp') {
-    await whatsAppAdapter.sendMessage(conversation.tenantId, externalId, content);
+    await whatsAppAdapter.sendFromChannel(conversation.channel.id, externalId, content);
     return;
   }
   if (conversation.channel.type === 'webchat') {
@@ -117,6 +118,10 @@ async function deliver(conversation: DeliverableConversation, content: string): 
   }
   if (conversation.channel.type === 'telegram') {
     await telegramAdapter.sendMessage(conversation.tenantId, externalId, content);
+    return;
+  }
+  if (conversation.channel.type === 'mercadolibre') {
+    await mercadoLibreAdapter.sendFromChannel(conversation.tenantId, conversation.channel.id, externalId, content);
     return;
   }
 
@@ -191,7 +196,7 @@ export async function processAiReplyJob(
     await defer(job, token);
   }
   if (conversation.channel.type === 'whatsapp') {
-    const status = await whatsAppAdapter.getStatus(conversation.tenantId);
+    const status = await whatsAppAdapter.getChannelStatus(conversation.channel.id);
     if (status !== 'connected') {
       await defer(job, token);
     }

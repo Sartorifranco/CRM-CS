@@ -6,6 +6,7 @@ const CHANNELS = [
   { id: 'whatsapp', label: 'WhatsApp', color: '#25D366' },
   { id: 'email', label: 'Email', color: '#141410' },
   { id: 'telegram', label: 'Telegram', color: '#2AABEE' },
+  { id: 'mercadolibre', label: 'Mercado Libre', color: '#E3C800' },
   { id: 'webchat', label: 'Chat web', color: '#3F4F2A' },
 ] as const
 

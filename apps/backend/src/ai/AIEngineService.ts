@@ -374,6 +374,14 @@ function formatDerivarRules(settings: ReturnType<typeof readAssistantSettings>):
   return lines.join('\n');
 }
 
+const CHANNEL_NAMES: Record<string, string> = {
+  whatsapp: 'WhatsApp',
+  email: 'email',
+  webchat: 'el chat de la web',
+  telegram: 'Telegram',
+  mercadolibre: 'Mercado Libre',
+};
+
 function buildIdentityBlock(
   context: ReplyContext,
   settings: ReturnType<typeof readAssistantSettings>,
@@ -381,7 +389,7 @@ function buildIdentityBlock(
   const nombre = settings.nombreAsistente || 'el asistente virtual';
   const tenantName = context.tenantName.trim() || 'la empresa';
   const lines: string[] = [
-    `Sos ${nombre} de ${tenantName}. Respondés mensajes de clientes por ${context.channelType}.`,
+    `Sos ${nombre} de ${tenantName}. Respondés mensajes de clientes por ${CHANNEL_NAMES[context.channelType] ?? context.channelType}.`,
   ];
   if (settings.tono === 'cercano') {
     lines.push('Hablás de forma cálida y breve.');
@@ -400,6 +408,22 @@ function buildIdentityBlock(
       'si no está en la información de abajo, decí que lo consultás con el equipo.',
   );
   return lines.join(' ');
+}
+
+/** Reglas propias de cada canal que, si no se cumplen, el canal rechaza o sanciona. */
+export function channelRulesFor(channelType: string): string | null {
+  if (channelType === 'mercadolibre') {
+    return [
+      'Reglas de Mercado Libre (obligatorias):',
+      '- La primera línea de cada pregunta dice de qué publicación es, con precio y stock: usalos.',
+      '- No pases teléfonos, emails, direcciones web, redes ni WhatsApp, ni invites a comprar por',
+      '  fuera de Mercado Libre: Mercado Libre bloquea la respuesta y sanciona la cuenta.',
+      '- Si la consulta necesita hablarse por otro medio, derivá a una persona.',
+      '- Respuestas a preguntas: hasta 2000 caracteres. Mensajes de una compra: breves, idealmente',
+      '  menos de 350 caracteres.',
+    ].join('\n');
+  }
+  return null;
 }
 
 function buildSystemPrompt(
@@ -423,6 +447,11 @@ function buildSystemPrompt(
   const prompt = context.systemPrompt.trim();
   if (prompt) {
     parts.push(`Instrucciones adicionales:\n${prompt}`);
+  }
+
+  const channelRules = channelRulesFor(context.channelType);
+  if (channelRules) {
+    parts.push(channelRules);
   }
 
   parts.push(formatDerivarRules(settings));

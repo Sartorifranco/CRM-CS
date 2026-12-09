@@ -13,7 +13,20 @@ const UUID_PATTERN =
 
 interface ConnectBody {
   channelId?: string;
+  /** true: agrega otro número en lugar de reconectar el que ya existe. */
+  addNew?: boolean;
+  name?: string;
   config?: Record<string, unknown>;
+}
+
+interface DisconnectBody {
+  channelId?: string;
+}
+
+/** Cada número abre un Chromium (~250 MB de RAM): un tope por empresa protege al servidor. */
+function maxWhatsAppPerTenant(): number {
+  const value = Number(process.env.WHATSAPP_MAX_PER_TENANT);
+  return Number.isInteger(value) && value > 0 ? value : 5;
 }
 
 interface QrParams {
@@ -67,6 +80,8 @@ export async function registerWhatsAppRoutes(app: FastifyInstance): Promise<void
           additionalProperties: false,
           properties: {
             channelId: { type: 'string', pattern: UUID_PATTERN },
+            addNew: { type: 'boolean' },
+            name: { type: 'string', maxLength: 60 },
             config: { type: 'object' },
           },
         },
@@ -80,23 +95,36 @@ export async function registerWhatsAppRoutes(app: FastifyInstance): Promise<void
 
       try {
         const requestedId = request.body?.channelId;
+        const addNew = request.body?.addNew === true && !requestedId;
+        const name = request.body?.name?.trim();
         const existing = requestedId
           ? await prisma.channel.findFirst({
               where: { id: requestedId, tenantId, type: 'whatsapp' },
             })
-          : await prisma.channel.findFirst({
-              where: { tenantId, type: 'whatsapp' },
-              orderBy: { id: 'asc' },
-            });
+          : addNew
+            ? null
+            : await prisma.channel.findFirst({
+                where: { tenantId, type: 'whatsapp' },
+                orderBy: { id: 'asc' },
+              });
 
         if (requestedId && !existing) {
           return reply.code(404).send({ error: 'channel_not_found' });
         }
 
+        if (!existing) {
+          const count = await prisma.channel.count({ where: { tenantId, type: 'whatsapp' } });
+          if (count >= maxWhatsAppPerTenant()) {
+            return reply.code(409).send({
+              error: 'channel_limit',
+              message: `Se pueden conectar hasta ${maxWhatsAppPerTenant()} números de WhatsApp.`,
+            });
+          }
+        }
+
         const config = {
           ...(existing ? asRecord(existing.config) : {}),
           ...asRecord(request.body?.config),
-          sessionPath: `whatsapp-sessions/${tenantId}`,
         };
 
         const channel = existing
@@ -105,12 +133,14 @@ export async function registerWhatsAppRoutes(app: FastifyInstance): Promise<void
               data: {
                 status: 'disconnected',
                 config: config as Prisma.InputJsonValue,
+                ...(name ? { name } : {}),
               },
             })
           : await prisma.channel.create({
               data: {
                 tenantId,
                 type: 'whatsapp',
+                name: name ?? '',
                 status: 'disconnected',
                 config: config as Prisma.InputJsonValue,
               },
@@ -133,6 +163,7 @@ export async function registerWhatsAppRoutes(app: FastifyInstance): Promise<void
 
         return reply.code(202).send({
           channelId: channel.id,
+          name: channel.name,
           status: channel.status,
         });
       } catch (error) {
@@ -144,7 +175,7 @@ export async function registerWhatsAppRoutes(app: FastifyInstance): Promise<void
     },
   );
 
-  app.post(
+  app.post<{ Body: DisconnectBody | undefined }>(
     '/channels/whatsapp/disconnect',
     { preHandler: requireTenantAdmin },
     async (request, reply) => {
@@ -154,8 +185,13 @@ export async function registerWhatsAppRoutes(app: FastifyInstance): Promise<void
       }
 
       try {
+        // Sin cuerpo (versiones anteriores del panel): el primer número.
+        const requestedId = request.body?.channelId;
+        if (requestedId !== undefined && !new RegExp(UUID_PATTERN).test(String(requestedId))) {
+          return reply.code(400).send({ error: 'invalid_id' });
+        }
         const channel = await prisma.channel.findFirst({
-          where: { tenantId, type: 'whatsapp' },
+          where: { tenantId, type: 'whatsapp', ...(requestedId ? { id: requestedId } : {}) },
           orderBy: { id: 'asc' },
         });
         if (!channel) {
@@ -224,7 +260,7 @@ export async function registerWhatsAppRoutes(app: FastifyInstance): Promise<void
         // estado, y el QR cuando hay uno. WhatsApp lo renueva cada ~20 s, por eso se consulta
         // de nuevo aunque ya se haya mostrado uno.
         const qr =
-          channel.status === 'pending_qr' ? await whatsAppAdapter.getQrDataUrl(tenantId) : null;
+          channel.status === 'pending_qr' ? await whatsAppAdapter.getQrDataUrl(channel.id) : null;
         return { status: channel.status, qr };
       } catch (error) {
         if (sendDataError(error, reply)) {

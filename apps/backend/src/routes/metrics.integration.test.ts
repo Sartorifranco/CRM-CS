@@ -43,7 +43,7 @@ interface Summary {
   byDay: Array<{
     date: string;
     total: number;
-    byChannel: { whatsapp: number; email: number; webchat: number; telegram: number };
+    byChannel: { whatsapp: number; email: number; webchat: number; telegram: number; mercadolibre: number };
   }>;
   pipeline: { openCount: number; openValue: number; wonCount: number; wonValue: number };
   tasks: { dueToday: number; overdue: number };
@@ -268,7 +268,7 @@ describe('métricas y estado de plataforma (integración)', () => {
     const today = week.byDay.find((day) => day.date === todayKey);
     assert.ok(today);
     assert.equal(today.total, 3);
-    assert.deepEqual(today.byChannel, { whatsapp: 1, email: 1, webchat: 0, telegram: 1 });
+    assert.deepEqual(today.byChannel, { whatsapp: 1, email: 1, webchat: 0, telegram: 1, mercadolibre: 0 });
     assert.ok(week.byDay.filter((day) => day.date !== todayKey).every((day) => day.total === 0));
     assert.equal(week.pipeline.openCount, 1);
     assert.equal(week.pipeline.openValue, 25000);

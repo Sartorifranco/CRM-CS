@@ -21,6 +21,9 @@ import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage.tsx'
 import { RegisterPage } from './pages/RegisterPage.tsx'
 import { ResetPasswordPage } from './pages/ResetPasswordPage.tsx'
 import { SettingsPage } from './pages/SettingsPage.tsx'
+import { MercadoLibreCallbackPage } from './pages/MercadoLibreCallbackPage.tsx'
+import { PublicQuotePage } from './pages/PublicQuotePage.tsx'
+import { QuotesPage } from './pages/QuotesPage.tsx'
 import { TermsPage } from './pages/TermsPage.tsx'
 import { SuperAdminLoginPage } from './pages/SuperAdminLoginPage.tsx'
 import { SuperAdminTenantDetailPage } from './pages/SuperAdminTenantDetailPage.tsx'
@@ -60,14 +63,17 @@ export default function App() {
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/legal/terminos" element={<TermsPage />} />
             <Route path="/legal/privacidad" element={<PrivacyPolicyPage />} />
+            <Route path="/presupuesto/:token" element={<PublicQuotePage />} />
             <Route element={<ProtectedRoute />}>
               <Route path="bienvenida" element={<OnboardingPage />} />
               <Route element={<AppLayout />}>
                 <Route index element={<DashboardPage />} />
                 <Route path="bandeja" element={<InboxPage />} />
                 <Route path="contactos" element={<ContactsPage />} />
+                <Route path="mercadolibre/vuelta" element={<MercadoLibreCallbackPage />} />
                 <Route path="contactos/:id" element={<ContactDetailPage />} />
                 <Route path="pipeline" element={<PipelinePage />} />
+                <Route path="presupuestos" element={<QuotesPage />} />
                 <Route path="turnos" element={<AppointmentsPage />} />
                 <Route path="tareas" element={<TasksPage />} />
                 <Route path="campanas" element={<CampaignsPage />} />
