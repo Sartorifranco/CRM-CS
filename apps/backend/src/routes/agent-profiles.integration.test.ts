@@ -398,7 +398,7 @@ describe('perfiles de agente (integración)', () => {
     assert.ok(request);
     assert.deepEqual(request.tools?.map((tool) => tool.name), ['derivar_a_persona']);
     assert.match(request.system, /Respondé el horario de atención/);
-    assert.match(request.system, /por webchat/);
+    assert.match(request.system, /por el chat de la web/);
     assert.match(request.system, /Simulación/);
     assert.deepEqual(request.messages, [
       { role: 'user', content: '¿A qué hora abren?' },

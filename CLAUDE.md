@@ -25,11 +25,21 @@ Esa base no corrió todavía la suite real (solo una simulada: 294/296). Lo prim
 3. **Historial de cada cliente**: qué consultó, qué compró, qué se le cotizó.
 4. **Avisos y promociones.**
 
-Estado de la base para el punto 1: el esquema ya permite varios canales del mismo tipo por empresa
-(`Channel` no es único por tipo), pero varias rutas y workers asumen un solo WhatsApp por empresa
-(`routes/whatsapp.ts`, `order-notifications.ts`, `outbound-message.ts`). Mercado Libre, Instagram y
-Facebook no existen todavía. Instagram/Facebook/WhatsApp oficial necesitan una empresa verificada en
-Meta (se puede probar antes con la app de desarrollador y el número de prueba).
+Hecho del punto 1 (2026-12-09, rama `multicanal`, sin desplegar):
+- **Varios números de WhatsApp**: `Channel.name`; `WhatsAppAdapter` guarda todo por `channelId`
+  (sesión en `whatsapp-sessions/<channelId>`, la vieja por tenant se hereda); responder usa
+  `sendFromChannel` con el canal de la conversación. Tope `WHATSAPP_MAX_PER_TENANT` (5).
+  `PATCH /channels/:id` renombra; la bandeja muestra `channelName`.
+- **Mercado Libre** (`channels/mercadolibre/`, `routes/mercadolibre.ts`): OAuth con la app de
+  desarrollador de cada empresa; sin https se pega la URL de vuelta (redirect `https://www.google.com/`),
+  con https vuelve a `/mercadolibre/vuelta`. Poll cada 60 s en worker-email. Contacto de pregunta =
+  id del comprador (responder contesta todas sus preguntas pendientes); contacto de compra =
+  `pack:<packId>:<buyerId>` (mensajes de 350 caracteres). `ML_API_URL` permite apuntar a una API
+  simulada (así lo prueba `mercadolibre.integration.test.ts`). No se probó con una cuenta real.
+- Guía para conectar las cuentas reales: `docs/CONECTAR_CANALES.md`.
+
+Falta del punto 1: Instagram y Facebook (Messenger) y WhatsApp oficial, que necesitan la app de Meta
+con webhook https (dominio) y, para usarse con clientes, la empresa verificada en Meta.
 
 ## Stack y reglas técnicas
 - Backend: Node.js + TypeScript (Fastify 5, Prisma 6, Postgres 16, BullMQ + Redis). Frontend: React 19 +
