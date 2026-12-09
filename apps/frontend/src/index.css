@@ -475,6 +475,11 @@ textarea {
   background: #2AABEE;
 }
 
+.ch-ml {
+  color: #2D3277;
+  background: #FFE600;
+}
+
 .ch-em {
   background: #141410;
 }
@@ -7239,6 +7244,19 @@ button.conv {
 }
 
 /* Varios números o cuentas del mismo canal */
+.ml-steps {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--color-ink-2);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.ml-steps code {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
 .channel-name-form {
   flex-direction: row;
   flex-wrap: wrap;

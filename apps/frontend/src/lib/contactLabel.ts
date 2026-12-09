@@ -12,7 +12,7 @@ export function formatPhone(digits: string): string {
 function readableId(externalId: string | null, channelType?: string | null): string | null {
   if (!externalId || channelType === 'webchat' || externalId.endsWith('@lid')) return null
   if (channelType === 'whatsapp') return formatPhone(externalId)
-  if (channelType === 'telegram') return null
+  if (channelType === 'telegram' || channelType === 'mercadolibre') return null
   return externalId
 }
 
@@ -20,6 +20,7 @@ const UNNAMED: Record<string, string> = {
   webchat: 'Visitante del chat web',
   whatsapp: 'Contacto de WhatsApp',
   telegram: 'Contacto de Telegram',
+  mercadolibre: 'Comprador de Mercado Libre',
 }
 
 export function contactDisplayName(

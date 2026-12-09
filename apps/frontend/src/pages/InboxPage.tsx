@@ -63,7 +63,7 @@ export interface PendingAiReply {
 export interface Conversation {
   id: string
   status: 'bot' | 'needs_human' | 'human' | 'closed'
-  channelType: 'whatsapp' | 'email' | 'webchat' | 'telegram'
+  channelType: 'whatsapp' | 'email' | 'webchat' | 'telegram' | 'mercadolibre'
   /** Número o cuenta por donde entró ("Ventas"); vacío si no tiene nombre. */
   channelName?: string
   contact: Contact
@@ -101,6 +101,7 @@ const CHANNEL_FILTERS: { id: Exclude<ChannelFilter, 'all'>; label: string }[] = 
   { id: 'email', label: 'Email' },
   { id: 'telegram', label: 'Telegram' },
   { id: 'webchat', label: 'Chat web' },
+  { id: 'mercadolibre', label: 'Mercado Libre' },
 ]
 
 const STATUS_LABEL: Record<Conversation['status'], string> = {

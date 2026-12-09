@@ -10,6 +10,7 @@ import { FastifyInstance, FastifyReply } from 'fastify';
 import { prisma } from '../db/prisma';
 import { recordAudit } from '../lib/audit-log';
 import { telegramAdapter } from '../channels/telegram/TelegramAdapter';
+import { mercadoLibreAdapter } from '../channels/mercadolibre/MercadoLibreAdapter';
 import { webChatAdapter } from '../channels/webchat/WebChatAdapter';
 import { normalizeWhatsAppNumber } from '../channels/whatsapp/phone';
 import { resolveChannelContact } from '../lib/contact-identity';
@@ -239,6 +240,9 @@ function channelLabel(channelType: ChannelType): string {
   if (channelType === 'telegram') {
     return 'Telegram';
   }
+  if (channelType === 'mercadolibre') {
+    return 'Mercado Libre';
+  }
   return 'Email';
 }
 
@@ -248,13 +252,18 @@ function isQueuedOutboundChannel(channelType: ChannelType): channelType is Outbo
 
 /** Envío directo solo para canales cuya sesión vive en el proceso del API. */
 async function sendDirectToChannel(
-  channelType: 'webchat' | 'telegram',
+  channelType: 'webchat' | 'telegram' | 'mercadolibre',
   tenantId: string,
   externalId: string,
   content: string,
+  channelId: string,
 ): Promise<void> {
   if (channelType === 'webchat') {
     await webChatAdapter.sendMessage(tenantId, externalId, content);
+    return;
+  }
+  if (channelType === 'mercadolibre') {
+    await mercadoLibreAdapter.sendFromChannel(tenantId, channelId, externalId, content);
     return;
   }
   await telegramAdapter.sendMessage(tenantId, externalId, content);
@@ -643,7 +652,7 @@ export async function registerConversationRoutes(app: FastifyInstance): Promise<
             select: {
               id: true,
               assignedUserId: true,
-              channel: { select: { type: true } },
+              channel: { select: { id: true, type: true } },
               contact: { select: { externalId: true } },
             },
           });
@@ -678,6 +687,7 @@ export async function registerConversationRoutes(app: FastifyInstance): Promise<
           return {
             message,
             channelType: conversation.channel.type,
+            channelId: conversation.channel.id,
             externalId: conversation.contact.externalId,
             assignedUserId,
           };
@@ -734,10 +744,11 @@ export async function registerConversationRoutes(app: FastifyInstance): Promise<
         }
         try {
           await sendDirectToChannel(
-            saved.channelType as 'webchat' | 'telegram',
+            saved.channelType as 'webchat' | 'telegram' | 'mercadolibre',
             tenantId,
             saved.externalId,
             content,
+            saved.channelId,
           );
         } catch (error) {
           request.log.error(

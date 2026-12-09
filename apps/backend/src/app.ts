@@ -11,6 +11,7 @@ import { registerWhatsAppRoutes } from './routes/whatsapp';
 import { registerEmailRoutes } from './routes/email';
 import { registerWebChatRoutes } from './routes/webchat';
 import { registerTelegramRoutes } from './routes/telegram';
+import { registerMercadoLibreRoutes } from './routes/mercadolibre';
 import { registerWidgetRoutes } from './routes/widget';
 import { registerChannelsRoutes } from './routes/channels';
 import { registerConversationRoutes } from './routes/conversations';
@@ -112,6 +113,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await registerEmailRoutes(app);
   await registerWebChatRoutes(app);
   await registerTelegramRoutes(app);
+  await registerMercadoLibreRoutes(app);
   await registerWidgetRoutes(app);
   await registerChannelsRoutes(app);
   await registerConversationRoutes(app);

@@ -247,6 +247,50 @@ export async function disconnectWhatsApp(
   })
 }
 
+export interface MercadoLibreAuthorizeInput {
+  channelId?: string
+  name?: string
+  clientId: string
+  clientSecret?: string
+  redirectUri: string
+}
+
+/** Guarda los datos de la app y devuelve la página de Mercado Libre donde se autoriza la cuenta. */
+export function authorizeMercadoLibre(
+  body: MercadoLibreAuthorizeInput,
+): Promise<{ channelId: string; authUrl: string }> {
+  return apiFetch('/channels/mercadolibre/authorize', { method: 'POST', body: JSON.stringify(body) })
+}
+
+/** `code`: el código o la dirección entera a la que volvió el navegador. */
+export function connectMercadoLibre(
+  code: string,
+  channelId?: string,
+): Promise<{ channelId: string; status: string; nickname: string }> {
+  return apiFetch('/channels/mercadolibre/connect', {
+    method: 'POST',
+    body: JSON.stringify(channelId ? { channelId, code } : { code }),
+  })
+}
+
+export function disconnectMercadoLibre(channelId: string): Promise<{ channelId: string; status: string }> {
+  return apiFetch('/channels/mercadolibre/disconnect', { method: 'POST', body: JSON.stringify({ channelId }) })
+}
+
+export interface MercadoLibreDetails {
+  id: string
+  name: string
+  status: Channel['status']
+  clientId: string
+  redirectUri: string
+  hasSecret: boolean
+  nickname: string | null
+}
+
+export function getMercadoLibreDetails(channelId: string): Promise<MercadoLibreDetails> {
+  return apiFetch(`/channels/mercadolibre/${channelId}`)
+}
+
 /** Nombre que ve el equipo para distinguir números o cuentas del mismo tipo. */
 export async function renameChannel(channelId: string, name: string): Promise<Channel> {
   return apiFetch<Channel>(`/channels/${channelId}`, {
@@ -308,9 +352,11 @@ export async function disconnectTelegram(): Promise<{ channelId: string; status:
 
 export interface Channel {
   id: string
-  type: 'whatsapp' | 'email' | 'webchat' | 'telegram'
+  type: 'whatsapp' | 'email' | 'webchat' | 'telegram' | 'mercadolibre'
   /** "Ventas", "Administración"… vacío si no tiene. */
   name?: string
+  /** Cuenta conectada (apodo de Mercado Libre). */
+  account?: string
   status: 'disconnected' | 'pending_qr' | 'connected' | 'error'
   greeting?: string
   accentColor?: string
@@ -468,6 +514,7 @@ export interface MetricsChannelCounts {
   email: number
   webchat: number
   telegram: number
+  mercadolibre: number
 }
 
 export interface MetricsDay {
@@ -766,7 +813,7 @@ export function sendCampaign(id: string): Promise<CampaignSummary> {
 
 export type DealStage = 'new' | 'qualifying' | 'proposal' | 'negotiation' | 'won' | 'lost'
 
-export type ContactChannelType = 'whatsapp' | 'email' | 'webchat' | 'telegram'
+export type ContactChannelType = 'whatsapp' | 'email' | 'webchat' | 'telegram' | 'mercadolibre'
 
 export interface DealContact {
   id: string
@@ -1413,7 +1460,7 @@ export interface SuperAdminSubscription {
 
 export interface SuperAdminChannel {
   id: string
-  type: 'whatsapp' | 'email' | 'webchat' | 'telegram'
+  type: 'whatsapp' | 'email' | 'webchat' | 'telegram' | 'mercadolibre'
   status: 'disconnected' | 'pending_qr' | 'connected' | 'error'
 }
 

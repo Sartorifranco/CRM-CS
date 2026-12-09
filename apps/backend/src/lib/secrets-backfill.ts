@@ -35,12 +35,12 @@ export async function encryptStoredSecrets(tenantId?: string): Promise<number> {
   }
 
   for (const row of await prisma.channel.findMany({
-    where: { tenantId, type: { in: ['email', 'telegram'] } },
+    where: { tenantId, type: { in: ['email', 'telegram', 'mercadolibre'] } },
     select: { id: true, config: true },
   })) {
     const config = asRecord(row.config);
     let dirty = false;
-    for (const field of ['password', 'botToken']) {
+    for (const field of ['password', 'botToken', 'clientSecret', 'accessToken', 'refreshToken']) {
       const value = config[field];
       if (typeof value === 'string' && value) {
         const encrypted = encryptSecret(value);

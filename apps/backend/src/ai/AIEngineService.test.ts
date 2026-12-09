@@ -147,7 +147,7 @@ describe('generateReply', () => {
     });
     assert.ok(filled);
     assert.match(filled.system, /Sos Luna de Tienda Demo/);
-    assert.match(filled.system, /por whatsapp/);
+    assert.match(filled.system, /por WhatsApp/);
     assert.match(filled.system, /cálida y breve/);
     assert.match(filled.system, /Tratás al cliente de vos/);
     assert.match(filled.system, /Sobre el negocio:/);

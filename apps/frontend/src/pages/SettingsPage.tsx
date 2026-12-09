@@ -5,6 +5,7 @@ import { WhatsAppNumbers } from '../components/WhatsAppSettings.tsx'
 import { EmailSettings } from '../components/EmailSettings.tsx'
 import { WebChatSettings } from '../components/WebChatSettings.tsx'
 import { TelegramSettings } from '../components/TelegramSettings.tsx'
+import { MercadoLibreSettings } from '../components/MercadoLibreSettings.tsx'
 import { AgentProfilesSettings } from '../components/AgentProfilesSettings.tsx'
 import { TeamSettings } from '../components/TeamSettings.tsx'
 import { AccountSettings } from '../components/AccountSettings.tsx'
@@ -15,9 +16,10 @@ import { CustomActionsSettings } from '../components/CustomActionsSettings.tsx'
 
 export interface Channel {
   id: string
-  type: 'whatsapp' | 'email' | 'webchat' | 'telegram'
+  type: 'whatsapp' | 'email' | 'webchat' | 'telegram' | 'mercadolibre'
   /** "Ventas", "Administración"… vacío si no tiene. */
   name?: string
+  account?: string
   greeting?: string
   accentColor?: string
   status: 'disconnected' | 'pending_qr' | 'connected' | 'error'
@@ -60,6 +62,7 @@ export function SettingsPage() {
   const [emailChannel, setEmailChannel] = useState<Channel | null>(null)
   const [webChatChannel, setWebChatChannel] = useState<Channel | null>(null)
   const [telegramChannel, setTelegramChannel] = useState<Channel | null>(null)
+  const [mercadoLibreChannels, setMercadoLibreChannels] = useState<Channel[]>([])
   const [loadingError, setLoadingError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
@@ -72,6 +75,7 @@ export function SettingsPage() {
       setEmailChannel(channels.find((c) => c.type === 'email') || null)
       setWebChatChannel(channels.find((c) => c.type === 'webchat') || null)
       setTelegramChannel(channels.find((c) => c.type === 'telegram') || null)
+      setMercadoLibreChannels(channels.filter((c) => c.type === 'mercadolibre'))
     } catch (caught) {
       setLoadingError(
         caught instanceof ApiError
@@ -104,6 +108,14 @@ export function SettingsPage() {
       setWebChatChannel(updatedChannel)
     } else if (updatedChannel.type === 'telegram') {
       setTelegramChannel(updatedChannel)
+    } else if (updatedChannel.type === 'mercadolibre') {
+      setMercadoLibreChannels((current) =>
+        current.some((channel) => channel.id === updatedChannel.id)
+          ? current.map((channel) =>
+              channel.id === updatedChannel.id ? { ...channel, ...updatedChannel } : channel,
+            )
+          : [...current, updatedChannel],
+      )
     }
   }, [])
 
@@ -157,6 +169,7 @@ export function SettingsPage() {
               <EmailSettings channel={emailChannel} onChannelUpdate={handleChannelUpdate} />
               <WebChatSettings channel={webChatChannel} onChannelUpdate={handleChannelUpdate} />
               <TelegramSettings channel={telegramChannel} onChannelUpdate={handleChannelUpdate} />
+              <MercadoLibreSettings channels={mercadoLibreChannels} onChannelUpdate={handleChannelUpdate} />
             </div>
           </div>
           <div hidden={activeTab !== 'agents'}>

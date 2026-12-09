@@ -17,6 +17,7 @@ enum ChannelType {
   email
   webchat
   telegram
+  mercadolibre
 }
 
 enum ChannelStatus {

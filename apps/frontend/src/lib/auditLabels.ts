@@ -58,6 +58,9 @@ function channelName(value: unknown): string {
   if (value === 'telegram') {
     return 'Telegram'
   }
+  if (value === 'mercadolibre') {
+    return 'Mercado Libre'
+  }
   return 'un canal'
 }
 

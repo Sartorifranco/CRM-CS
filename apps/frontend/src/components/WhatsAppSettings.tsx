@@ -229,6 +229,7 @@ export function WhatsAppSettings({ channel, onChannelUpdate, isNew = false, onCa
         <div className="settings-form">
           <label htmlFor="whatsapp-new-name">Nombre del número</label>
           <input
+            type="text"
             id="whatsapp-new-name"
             value={newName}
             maxLength={60}
@@ -247,6 +248,7 @@ export function WhatsAppSettings({ channel, onChannelUpdate, isNew = false, onCa
           }}
         >
           <input
+            type="text"
             value={nameDraft}
             maxLength={60}
             placeholder={NAME_PLACEHOLDER}

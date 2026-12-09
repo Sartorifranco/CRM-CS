@@ -13,6 +13,8 @@ interface ChannelItem {
   status: ChannelStatus;
   greeting?: string;
   accentColor?: string;
+  /** Cuenta conectada (apodo de Mercado Libre). */
+  account?: string;
 }
 
 const channelSelect = {
@@ -64,6 +66,12 @@ function toChannelItem(row: {
     name: row.name,
     status: row.status,
   };
+  if (row.type === 'mercadolibre' && row.config && typeof row.config === 'object' && !Array.isArray(row.config)) {
+    const nickname = (row.config as Record<string, unknown>).nickname;
+    if (typeof nickname === 'string' && nickname) {
+      item.account = nickname;
+    }
+  }
   if (row.type === 'webchat') {
     const config = readStoredWebChatConfig(row.config);
     item.greeting = config.greeting;
