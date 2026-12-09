@@ -1,0 +1,11 @@
+node_modules
+dist
+dist-scripts
+.env
+.env.*
+!.env.example
+whatsapp-sessions
+*.log
+npm-debug.log*
+coverage
+.git

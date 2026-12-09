@@ -1,0 +1,58 @@
+# Verificación completa y gratis, en cualquier máquina con Docker (tu PC o el servidor):
+#
+#   docker compose -f docker-compose.test.yml build
+#   docker compose -f docker-compose.test.yml run --rm tests
+#   docker compose -f docker-compose.test.yml down
+#
+# El primer comando compila el backend y el frontend (con chequeo de tipos). El segundo aplica las
+# migraciones en una base vacía y corre todas las pruebas: está bien si termina con "fail 0".
+# No toca los datos reales: usa otro nombre de proyecto, sin puertos y con la base en memoria.
+
+name: kora-test
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: crm
+      POSTGRES_PASSWORD: crm
+      POSTGRES_DB: crm
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crm -d crm"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  tests:
+    image: kora-test-backend:local
+    build:
+      context: ./apps/backend
+      target: build
+    environment:
+      DATABASE_URL: postgresql://crm:crm@postgres:5432/crm?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: secreto-solo-para-pruebas
+    command: ["sh", "-c", "npx prisma migrate deploy && npm test"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Solo para compilar el frontend; no lo levanta ningún comando.
+  frontend:
+    image: kora-test-frontend:local
+    build:
+      context: ./apps/frontend
+      target: build
+    command: ["true"]

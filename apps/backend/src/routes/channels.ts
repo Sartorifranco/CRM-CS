@@ -1,0 +1,95 @@
+import { Prisma, type ChannelStatus, type ChannelType } from '@prisma/client';
+import { FastifyInstance, FastifyReply } from 'fastify';
+import { readStoredWebChatConfig } from '../channels/webchat/WebChatAdapter';
+import { prisma } from '../db/prisma';
+import { requireProduct } from '../platform/products';
+
+
+interface ChannelItem {
+  id: string;
+  type: ChannelType;
+  status: ChannelStatus;
+  greeting?: string;
+  accentColor?: string;
+}
+
+const channelSelect = {
+  id: true,
+  type: true,
+  status: true,
+  config: true,
+} satisfies Prisma.ChannelSelect;
+
+function sendDataError(error: unknown, reply: FastifyReply): boolean {
+  if (error instanceof Prisma.PrismaClientInitializationError) {
+    void reply.code(503).send({ error: 'database_unavailable' });
+    return true;
+  }
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === 'P2003') {
+      void reply.code(404).send({ error: 'tenant_not_found' });
+      return true;
+    }
+    if (error.code === 'P2023') {
+      void reply.code(400).send({ error: 'invalid_id' });
+      return true;
+    }
+    if (
+      error.code === 'P1000' ||
+      error.code === 'P1001' ||
+      error.code === 'P1003' ||
+      error.code === 'P1017' ||
+      error.code === 'P2021'
+    ) {
+      void reply.code(503).send({ error: 'database_unavailable' });
+      return true;
+    }
+  }
+  return false;
+}
+
+function toChannelItem(row: {
+  id: string;
+  type: ChannelType;
+  status: ChannelStatus;
+  config: Prisma.JsonValue;
+}): ChannelItem {
+  const item: ChannelItem = {
+    id: row.id,
+    type: row.type,
+    status: row.status,
+  };
+  if (row.type === 'webchat') {
+    const config = readStoredWebChatConfig(row.config);
+    item.greeting = config.greeting;
+    item.accentColor = config.accentColor;
+  }
+  return item;
+}
+
+export async function registerChannelsRoutes(app: FastifyInstance): Promise<void> {
+  await app.register(async (app) => {
+    app.addHook('preHandler', requireProduct('crm'));
+
+  app.get('/channels', async (request, reply) => {
+    const tenantId = request.tenantId;
+    if (!tenantId) {
+      return reply.code(401).send({ error: 'unauthorized' });
+    }
+
+    try {
+      const rows = await prisma.channel.findMany({
+        where: { tenantId },
+        orderBy: { id: 'asc' },
+        select: channelSelect,
+      });
+      return rows.map(toChannelItem);
+    } catch (error) {
+      if (sendDataError(error, reply)) {
+        return;
+      }
+      throw error;
+    }
+  });
+  });
+}

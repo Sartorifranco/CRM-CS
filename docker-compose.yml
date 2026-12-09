@@ -1,0 +1,186 @@
+# Stack para una sola VM (Oracle Cloud Always Free).
+# Postgres, Redis, la API, los tres workers y el frontend corren en esta misma máquina.
+# No está preparado para varias réplicas: el worker de WhatsApp guarda la sesión
+# de Chromium en un volumen local y no hay balanceo ni elección de líder.
+#
+# Uso: copiar .env.production.example a .env, completar los secretos y correr
+# `docker compose up -d --build` en la VM. Conviene buildear ahí (sobre todo si
+# la VM es ARM) para que la imagen coincida con la CPU.
+
+name: crm
+
+# La imagen se buildea una sola vez (servicio backend-api). Los workers
+# usan el mismo tag y cambian el proceso con APP_ROLE. Si el build estuviera
+# en los cuatro servicios, Compose compilaría Chromium cuatro veces en paralelo.
+x-backend-runtime: &backend-runtime
+  image: crm-backend:local
+  restart: unless-stopped
+  init: true
+  networks:
+    - crm
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+x-backend-env: &backend-env
+  NODE_ENV: production
+  DATABASE_URL: ${DATABASE_URL}
+  REDIS_URL: ${REDIS_URL}
+  JWT_SECRET: ${JWT_SECRET}
+  SECRETS_KEY: ${SECRETS_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  AI_PROVIDER: ${AI_PROVIDER:-anthropic}
+  AI_MODEL: ${AI_MODEL:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+  SYSTEM_SMTP_HOST: ${SYSTEM_SMTP_HOST:-}
+  SYSTEM_SMTP_PORT: ${SYSTEM_SMTP_PORT:-}
+  SYSTEM_SMTP_USER: ${SYSTEM_SMTP_USER:-}
+  SYSTEM_SMTP_PASS: ${SYSTEM_SMTP_PASS:-}
+  SYSTEM_SMTP_FROM: ${SYSTEM_SMTP_FROM:-}
+  PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:5173}
+  MP_PLATFORM_ACCESS_TOKEN: ${MP_PLATFORM_ACCESS_TOKEN:-}
+  MP_SUBSCRIPTION_BACK_URL: ${MP_SUBSCRIPTION_BACK_URL:-}
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - crm
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - crm
+
+  backend-api:
+    <<: *backend-runtime
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+    environment:
+      <<: *backend-env
+      APP_ROLE: api
+      MEDIA_DIR: /app/data/media
+    volumes:
+      - store_media:/app/data/media
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  worker-whatsapp:
+    <<: *backend-runtime
+    environment:
+      <<: *backend-env
+      APP_ROLE: worker-whatsapp
+    volumes:
+      - whatsapp_sessions:/app/whatsapp-sessions
+    # Chromium se cae con el /dev/shm de 64MB que Docker pone por defecto.
+    shm_size: "256mb"
+
+  worker-email:
+    <<: *backend-runtime
+    environment:
+      <<: *backend-env
+      APP_ROLE: worker-email
+
+  worker-ai:
+    <<: *backend-runtime
+    environment:
+      <<: *backend-env
+      APP_ROLE: worker-ai
+
+  storefront:
+    image: crm-storefront:local
+    build:
+      context: ./apps/storefront
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      BACKEND_INTERNAL_URL: http://backend-api:3000
+    mem_limit: 384m
+    depends_on:
+      backend-api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/t').then((r)=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 25s
+    networks:
+      - crm
+
+  frontend:
+    image: crm-frontend:local
+    build:
+      context: ./apps/frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      backend-api:
+        condition: service_healthy
+      # Solo "started": si la tienda pública falla, el panel de todos los clientes sigue andando.
+      storefront:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - crm
+
+volumes:
+  postgres_data:
+  redis_data:
+  whatsapp_sessions:
+  store_media:
+
+networks:
+  crm:

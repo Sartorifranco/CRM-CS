@@ -1,0 +1,803 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  admin
+  agent
+}
+
+enum ChannelType {
+  whatsapp
+  email
+  webchat
+  telegram
+}
+
+enum ChannelStatus {
+  disconnected
+  pending_qr
+  connected
+  error
+}
+
+enum ConversationStatus {
+  bot
+  needs_human
+  human
+  closed
+}
+
+enum MessageDirection {
+  in
+  out
+}
+
+enum MessageSender {
+  bot
+  human
+  contact
+}
+
+enum MessageDeliveryStatus {
+  pending
+  sent
+  failed
+}
+
+enum SubscriptionStatus {
+  pending
+  authorized
+  past_due
+  paused
+  cancelled
+}
+
+enum AgentRole {
+  customer_service
+  post_sale
+  sales_prospecting
+  custom
+}
+
+enum AgentAutonomyLevel {
+  auto_resolve
+  requires_approval
+  always_escalate
+}
+
+enum CampaignStatus {
+  draft
+  sending
+  completed
+}
+
+enum CampaignRecipientStatus {
+  pending
+  sent
+  failed
+  unsubscribed
+}
+
+enum DealStage {
+  new
+  qualifying
+  proposal
+  negotiation
+  won
+  lost
+}
+
+enum FollowUpTaskStatus {
+  pending
+  done
+}
+
+enum AppointmentStatus {
+  scheduled
+  cancelled
+  completed
+}
+
+enum Product {
+  crm
+  ecommerce
+  tickets
+}
+
+enum ProductStatus {
+  trialing
+  active
+  past_due
+  canceled
+  expired
+  suspended
+}
+
+enum StoreStatus {
+  draft
+  published
+}
+
+enum CatalogProductStatus {
+  draft
+  active
+  archived
+}
+
+enum StockMovementReason {
+  initial
+  manual_adjustment
+  sale
+  cancellation
+  external_sync
+}
+
+enum OrderStatus {
+  pending_payment
+  paid
+  preparing
+  ready_for_pickup
+  shipped
+  delivered
+  cancelled
+}
+
+enum ShippingMethod {
+  pickup
+  shipping
+}
+
+enum OrderEventType {
+  status_changed
+  notification_sent
+  notification_failed
+}
+
+/// Dueño del producto. No pertenece a ningún tenant y no entra por /auth/login.
+model SuperAdmin {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  passwordHash String
+  name         String
+  /// Va en el token. Al cambiar la contraseña sube y los tokens anteriores dejan de valer.
+  tokenVersion Int      @default(0)
+  createdAt    DateTime @default(now())
+}
+
+model Tenant {
+  id          String    @id @default(uuid()) @db.Uuid
+  name        String
+  /// @deprecated Los límites salen de TenantProduct.plan; se conserva por compatibilidad.
+  plan        String
+  /// Si es true, las rutas autenticadas de ese tenant responden 403.
+  suspended   Boolean   @default(false)
+  trialEndsAt DateTime?
+  /// Datos del negocio en lenguaje natural (compartidos por todos los asistentes).
+  businessInfo Json      @default("{}")
+  /// pending | completed — asistente de onboarding de 3 pasos.
+  onboardingStatus      String    @default("pending")
+  onboardingStep        Int       @default(1)
+  onboardingCompletedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  users              User[]
+  channels           Channel[]
+  contacts           Contact[]
+  conversations      Conversation[]
+  messages           Message[]
+  agentProfiles      AgentProfile[]
+  subscription       Subscription?
+  products           TenantProduct[]
+  campaigns          Campaign[]
+  campaignRecipients CampaignRecipient[]
+  emailSuppressions  EmailSuppression[]
+  deals              Deal[]
+  tags               Tag[]
+  followUpTasks      FollowUpTask[]
+  pendingAiReplies   PendingAiReply[]
+  auditLogs          AuditLog[]
+  appointments       Appointment[]
+  paymentIntegration PaymentIntegration?
+  customActions      CustomAction[]
+  store              Store?
+  productCategories  ProductCategory[]
+  catalogProducts    CatalogProduct[]
+  productVariants    ProductVariant[]
+  productImages      ProductImage[]
+  stockMovements     StockMovement[]
+  orders             Order[]
+  orderItems         OrderItem[]
+  orderEvents        OrderEvent[]
+}
+
+model TenantProduct {
+  id            String        @id @default(uuid()) @db.Uuid
+  tenantId      String        @db.Uuid
+  product       Product
+  status        ProductStatus
+  /// Plan contratado; null durante la prueba.
+  plan          String?
+  trialEndsAt   DateTime?
+  graceEndsAt   DateTime?
+  /// Pilotos/cortesía: no vence ni se suspende por billing.
+  billingExempt Boolean       @default(false)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, product])
+  @@index([tenantId])
+}
+
+model Subscription {
+  id                String             @id @default(uuid()) @db.Uuid
+  tenantId          String             @unique @db.Uuid
+  mpPreapprovalId   String?            @unique
+  mpStatus          String?
+  status            SubscriptionStatus @default(pending)
+  amount            Int
+  extraAgents       Int                @default(0)
+  items             Json
+  payerEmail        String
+  initPoint         String?
+  currentPeriodEnd  DateTime?
+  cancelAtPeriodEnd Boolean            @default(false)
+  lastSyncAt        DateTime?
+  /// Checkout nuevo abierto mientras corre un período ya pago y cancelado. No reemplaza a la
+  /// suscripción vigente hasta que Mercado Pago lo autoriza.
+  pendingPreapprovalId String?         @unique
+  /// { amount, extraAgents, items, payerEmail, initPoint } de ese checkout.
+  pendingCheckout   Json?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+model User {
+  id                     String    @id @default(uuid()) @db.Uuid
+  tenantId               String    @db.Uuid
+  email                  String    @unique
+  passwordHash           String
+  role                   UserRole
+  name                   String
+  passwordResetTokenHash String?   @unique
+  passwordResetExpiresAt DateTime?
+  termsAcceptedAt        DateTime?
+  /// Va en el token. Al cambiar o restablecer la contraseña sube y los tokens anteriores dejan de valer.
+  tokenVersion           Int       @default(0)
+
+  tenant                Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assignedConversations Conversation[]
+  assignedDeals         Deal[]
+  assignedFollowUpTasks FollowUpTask[]
+  auditLogs             AuditLog[]
+  stockMovements        StockMovement[]
+  orderEvents           OrderEvent[]
+
+  @@index([tenantId])
+}
+
+model Channel {
+  id       String        @id @default(uuid()) @db.Uuid
+  tenantId String        @db.Uuid
+  type     ChannelType
+  status   ChannelStatus @default(disconnected)
+  config   Json          @default("{}")
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contacts      Contact[]
+  conversations Conversation[]
+
+  @@index([tenantId])
+}
+
+model Contact {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @db.Uuid
+  channelId  String?   @db.Uuid
+  externalId String?
+  name       String
+  phone      String?
+  email      String?
+  notes      String?   @db.Text
+  metadata   Json      @default("{}")
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  channel       Channel?       @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+  deals         Deal[]
+  appointments  Appointment[]
+  orders        Order[]
+  tags          Tag[]
+
+  @@unique([channelId, externalId])
+  @@index([tenantId])
+  @@index([tenantId, email])
+  @@index([tenantId, phone])
+}
+
+model Conversation {
+  id             String             @id @default(uuid()) @db.Uuid
+  tenantId       String             @db.Uuid
+  channelId      String             @db.Uuid
+  contactId      String             @db.Uuid
+  status           ConversationStatus @default(bot)
+  assignedUserId   String?            @db.Uuid
+  agentProfileId   String?            @db.Uuid
+  lastMessageAt    DateTime?
+  createdAt        DateTime           @default(now())
+  escalationReason String?
+  escalatedAt      DateTime?
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  channel        Channel         @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  contact        Contact         @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  assignedUser   User?           @relation(fields: [assignedUserId], references: [id], onDelete: SetNull)
+  agentProfile   AgentProfile?   @relation(fields: [agentProfileId], references: [id], onDelete: SetNull)
+  messages       Message[]
+  deals          Deal[]
+  tags           Tag[]
+  followUpTasks  FollowUpTask[]
+  pendingAiReply PendingAiReply?
+  appointments   Appointment[]
+
+  @@index([tenantId])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, escalatedAt])
+  @@index([tenantId, lastMessageAt])
+  @@index([assignedUserId])
+  @@index([agentProfileId])
+}
+
+model Message {
+  id              String                 @id @default(uuid()) @db.Uuid
+  conversationId  String                 @db.Uuid
+  tenantId        String                 @db.Uuid
+  direction       MessageDirection
+  sender          MessageSender
+  content         String                 @db.Text
+  contentType     String                 @default("text")
+  externalId      String?
+  /// null = mensajes viejos, entrantes y de IA (sin tracking de entrega).
+  deliveryStatus  MessageDeliveryStatus?
+  deliveryError   String?
+  /// Asunto de un email saliente nuevo; el reintento lo reutiliza.
+  deliverySubject String?
+  createdAt       DateTime               @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, externalId])
+  @@index([conversationId, createdAt])
+}
+
+model AgentProfile {
+  id                    String             @id @default(uuid()) @db.Uuid
+  tenantId              String             @db.Uuid
+  name                  String
+  role                  AgentRole          @default(customer_service)
+  systemPrompt          String             @db.Text
+  knowledgeBase         Json               @default("{}")
+  escalationRules       Json               @default("{}")
+  /// Ajustes del asistente en lenguaje de negocio (tono, trato, cuándo derivar).
+  assistantSettings     Json               @default("{}")
+  autonomyLevel         AgentAutonomyLevel @default(auto_resolve)
+  isDefault             Boolean            @default(false)
+  /// Solo se acepta en true con autonomyLevel auto_resolve (lo valida la ruta).
+  actionsEnabled        Boolean            @default(false)
+  /// Subconjunto de [schedule_appointment, create_payment_link].
+  enabledBuiltInActions Json               @default("[]")
+  createdAt             DateTime           @default(now())
+
+  tenant           Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversations    Conversation[]
+  pendingAiReplies PendingAiReply[]
+
+  @@index([tenantId])
+}
+
+model PendingAiReply {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @db.Uuid
+  conversationId String   @unique @db.Uuid
+  agentProfileId String?  @db.Uuid
+  content        String   @db.Text
+  createdAt      DateTime @default(now())
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  agentProfile AgentProfile? @relation(fields: [agentProfileId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+}
+
+model Campaign {
+  id           String         @id @default(uuid()) @db.Uuid
+  tenantId     String         @db.Uuid
+  name         String
+  subject      String
+  bodyTemplate String         @db.Text
+  status       CampaignStatus @default(draft)
+  createdAt    DateTime       @default(now())
+
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  recipients CampaignRecipient[]
+
+  @@index([tenantId])
+}
+
+model CampaignRecipient {
+  id               String                  @id @default(uuid()) @db.Uuid
+  campaignId       String                  @db.Uuid
+  tenantId         String                  @db.Uuid
+  email            String
+  name             String?
+  status           CampaignRecipientStatus @default(pending)
+  sentAt           DateTime?
+  error            String?
+  unsubscribeToken String                  @unique @default(uuid())
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, email])
+  @@index([tenantId])
+}
+
+model EmailSuppression {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  email     String
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, email])
+}
+
+model Deal {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @db.Uuid
+  contactId      String    @db.Uuid
+  conversationId String?   @db.Uuid
+  assignedUserId String?   @db.Uuid
+  title          String
+  /// Valor en centavos de la moneda del tenant. Un entero alcanza; sin multi-moneda.
+  value          Int       @default(0)
+  stage          DealStage @default(new)
+  notes          String    @default("") @db.Text
+  // Se setea al pasar a won o lost y se limpia si el negocio se reabre.
+  closedAt       DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contact       Contact        @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  conversation  Conversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  assignedUser  User?          @relation(fields: [assignedUserId], references: [id], onDelete: SetNull)
+  followUpTasks FollowUpTask[]
+
+  @@index([tenantId])
+  @@index([contactId])
+  @@index([assignedUserId])
+}
+
+model Tag {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  name     String
+  color    String @default("#6366f1")
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+  contacts      Contact[]
+
+  @@unique([tenantId, name])
+}
+
+model FollowUpTask {
+  id             String             @id @default(uuid()) @db.Uuid
+  tenantId       String             @db.Uuid
+  conversationId String?            @db.Uuid
+  dealId         String?            @db.Uuid
+  assignedUserId String?            @db.Uuid
+  title          String
+  dueAt          DateTime
+  status         FollowUpTaskStatus @default(pending)
+  createdAt      DateTime           @default(now())
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  deal         Deal?         @relation(fields: [dealId], references: [id], onDelete: SetNull)
+  assignedUser User?         @relation(fields: [assignedUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([conversationId])
+  @@index([dealId])
+  @@index([assignedUserId])
+}
+
+/// Historial append-only. No se edita ni se borra desde la aplicación:
+/// un registro viejo tiene que seguir explicando quién hizo qué.
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid
+  /// null: lo hizo el sistema o un proceso automático, no una persona.
+  actorUserId String?  @db.Uuid
+  action      String
+  entityType  String
+  entityId    String
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  actor  User?  @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([entityType, entityId])
+}
+
+model Appointment {
+  id             String            @id @default(uuid()) @db.Uuid
+  tenantId       String            @db.Uuid
+  contactId      String            @db.Uuid
+  conversationId String?           @db.Uuid
+  title          String
+  scheduledAt    DateTime
+  status         AppointmentStatus @default(scheduled)
+  createdAt      DateTime          @default(now())
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contact      Contact       @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+}
+
+/// Una fila por tenant: el access token de Mercado Pago que el tenant generó en su cuenta.
+model PaymentIntegration {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @unique @db.Uuid
+  provider    String   @default("mercadopago")
+  accessToken String
+  createdAt   DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+/// Acción propia del tenant que la IA puede ejecutar (llamada HTTP a su sistema externo).
+model CustomAction {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @db.Uuid
+  /// snake_case; se expone al modelo como nombre de herramienta.
+  name         String
+  /// Se expone al modelo tal cual: tiene que explicar cuándo usarla.
+  description  String   @db.Text
+  url          String
+  method       String   @default("POST")
+  headersJson  Json     @default("{}")
+  /// JSON Schema de los parámetros; se pasa tal cual como input_schema.
+  paramsSchema Json
+  createdAt    DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, name])
+}
+
+/// Una tienda por tenant (por ahora). El slug es único en toda la plataforma.
+model Store {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @unique @db.Uuid
+  name            String
+  slug            String   @unique
+  currency        String   @default("ARS")
+  contactEmail    String?
+  contactPhone    String?
+  status          StoreStatus @default(draft)
+  pickupEnabled   Boolean  @default(true)
+  pickupAddress   String?
+  shippingEnabled Boolean  @default(false)
+  shippingCost    Decimal  @default(0) @db.Decimal(12, 2)
+  notifyEmail     Boolean  @default(true)
+  notifyWhatsApp  Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@index([tenantId])
+}
+
+model ProductCategory {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  name      String
+  position  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  products CatalogProduct[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+model CatalogProduct {
+  id          String               @id @default(uuid()) @db.Uuid
+  tenantId    String               @db.Uuid
+  name        String
+  slug        String
+  description String               @default("") @db.Text
+  categoryId  String?              @db.Uuid
+  status      CatalogProductStatus @default(draft)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category ProductCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  variants ProductVariant[]
+  images   ProductImage[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+  @@index([categoryId])
+}
+
+model ProductVariant {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @db.Uuid
+  productId      String   @db.Uuid
+  sku            String
+  price          Decimal  @db.Decimal(12, 2)
+  compareAtPrice Decimal? @db.Decimal(12, 2)
+  attributes     Json     @default("{}")
+  stock          Int      @default(0)
+  position       Int
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product    CatalogProduct  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  movements  StockMovement[]
+  orderItems OrderItem[]
+
+  @@unique([tenantId, sku])
+  @@index([tenantId])
+  @@index([productId])
+}
+
+model ProductImage {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid
+  productId   String   @db.Uuid
+  storageKey  String
+  contentType String
+  size        Int
+  position    Int
+  createdAt   DateTime @default(now())
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product CatalogProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([productId])
+}
+
+model StockMovement {
+  id         String              @id @default(uuid()) @db.Uuid
+  tenantId   String              @db.Uuid
+  variantId  String              @db.Uuid
+  delta      Int
+  stockAfter Int
+  reason     StockMovementReason
+  note       String?
+  userId     String?             @db.Uuid
+  createdAt  DateTime            @default(now())
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  user    User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([variantId])
+}
+
+model Order {
+  id               String         @id @default(uuid()) @db.Uuid
+  tenantId         String         @db.Uuid
+  storeId          String         @db.Uuid
+  number           Int
+  publicToken      String         @unique
+  status           OrderStatus    @default(pending_payment)
+  contactId        String?        @db.Uuid
+  buyerName        String
+  buyerEmail       String
+  buyerPhone       String
+  shippingMethod   ShippingMethod
+  shippingAddress  Json?
+  subtotal         Decimal        @db.Decimal(12, 2)
+  shippingCost     Decimal        @db.Decimal(12, 2)
+  total            Decimal        @db.Decimal(12, 2)
+  currency         String
+  mpPreferenceId   String?
+  mpPaymentId      String?
+  paymentUrl       String?
+  trackingCode     String?
+  trackingUrl      String?
+  paidAt           DateTime?
+  preparingAt      DateTime?
+  shippedAt        DateTime?
+  readyAt          DateTime?
+  deliveredAt      DateTime?
+  cancelledAt      DateTime?
+  cancelReason     String?
+  expiresAt        DateTime
+  lastPaymentSyncAt DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  store   Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  contact Contact?     @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  items   OrderItem[]
+  events  OrderEvent[]
+
+  @@unique([storeId, number])
+  @@index([tenantId, createdAt])
+  @@index([status, expiresAt])
+}
+
+model OrderEvent {
+  id          String         @id @default(uuid()) @db.Uuid
+  tenantId    String         @db.Uuid
+  orderId     String         @db.Uuid
+  type        OrderEventType
+  status      OrderStatus?
+  notifyEvent String?
+  channel     String?
+  message     String?
+  actorUserId String?        @db.Uuid
+  createdAt   DateTime       @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor  User?  @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+  @@index([tenantId])
+}
+
+model OrderItem {
+  id           String  @id @default(uuid()) @db.Uuid
+  orderId      String  @db.Uuid
+  tenantId     String  @db.Uuid
+  variantId    String? @db.Uuid
+  productName  String
+  variantLabel String
+  sku          String
+  unitPrice    Decimal @db.Decimal(12, 2)
+  quantity     Int
+  lineTotal    Decimal @db.Decimal(12, 2)
+
+  order   Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([tenantId])
+}
