@@ -41,6 +41,16 @@ Hecho del punto 1 (2026-12-09, rama `multicanal`, sin desplegar):
 Falta del punto 1: Instagram y Facebook (Messenger) y WhatsApp oficial, que necesitan la app de Meta
 con webhook https (dominio) y, para usarse con clientes, la empresa verificada en Meta.
 
+Hecho del punto 2 (2026-12-09, rama `multicanal`, sin desplegar): **presupuestos** (`Quote`,
+`routes/quotes.ts`, `lib/quotes.ts`). Siempre cuelgan de una oportunidad (si se arman para un contacto,
+se usa su oportunidad abierta o se crea una). Número correlativo por empresa; ítems en JSON con
+centavos y cantidades con decimales; "vencido" no se guarda (enviado con `validUntil` pasado).
+Enviado → oportunidad a "Propuesta" con el valor del presupuesto y tarea "Seguimiento del presupuesto
+N.º X" a los 2 días hábiles; aceptado → oportunidad ganada y se cierra la tarea; un enviado no se
+edita, se duplica. Link público `/presupuesto/:token` (API `/public/quotes/:token`) para imprimir y
+aceptar; si acepta el cliente aparece en avisos. Panel: página `/presupuestos`, `QuoteEditor` (desde
+la página, la ficha de la oportunidad y "Más → Armar presupuesto" en el chat, que lo manda por ese chat).
+
 ## Stack y reglas técnicas
 - Backend: Node.js + TypeScript (Fastify 5, Prisma 6, Postgres 16, BullMQ + Redis). Frontend: React 19 +
   Vite. Cada canal es un adapter detrás de una interfaz común (`src/channels/types.ts`).

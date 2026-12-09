@@ -35,6 +35,7 @@ interface QuoteJson {
   subtotal: number;
   publicToken: string;
   deal: { id: string; stage: string };
+  conversationId: string | null;
 }
 
 describe('presupuestos (integración)', () => {
@@ -70,6 +71,7 @@ describe('presupuestos (integración)', () => {
     assert.equal(draft.subtotal, 27_000_000 + 5_100_000);
     assert.equal(draft.total, 32_100_000 - 1_605_000);
     assert.equal(draft.deal.stage, 'qualifying', 'crea la oportunidad para el cliente');
+    assert.equal(draft.conversationId, null, 'sin conversación no hay por dónde mandarlo');
 
     // El link público no muestra borradores.
     const hidden = await app.inject({ method: 'GET', url: `/public/quotes/${draft.publicToken}` });

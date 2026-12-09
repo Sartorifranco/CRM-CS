@@ -1148,6 +1148,7 @@ export type NotificationType =
   | 'task_due'
   | 'appointment'
   | 'pending_ai'
+  | 'quote_accepted'
 
 export interface AppNotification {
   id: string
@@ -1990,4 +1991,141 @@ export function reorderProductImages(productId: string, imageIds: string[]): Pro
 
 export function deleteProductImage(id: string): Promise<void> {
   return apiFetch<void>(`/store/images/${id}`, { method: 'DELETE' })
+}
+
+// ---------------------------------------------------------------------------
+// Presupuestos
+// ---------------------------------------------------------------------------
+
+export interface QuoteItem {
+  description: string
+  quantity: number
+  /** Centavos. */
+  unitPrice: number
+}
+
+export type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'rejected'
+/** "expired" no se guarda: es un enviado con la validez vencida. */
+export type QuoteDisplayStatus = QuoteStatus | 'expired'
+
+export interface Quote {
+  id: string
+  number: number
+  status: QuoteStatus
+  displayStatus: QuoteDisplayStatus
+  items: QuoteItem[]
+  subtotal: number
+  discountPercent: number
+  total: number
+  notes: string
+  validUntil: string | null
+  publicToken: string
+  sentAt: string | null
+  sentVia: string | null
+  respondedAt: string | null
+  respondedBy: string | null
+  rejectReason: string | null
+  createdAt: string
+  updatedAt: string
+  deal: { id: string; title: string; stage: string; conversationId: string | null }
+  businessName: string
+  /** Por dónde mandarlo: la conversación de la oportunidad o la última del cliente. */
+  conversationId: string | null
+  contact: { id: string; name: string | null; externalId: string | null; channelType: ContactChannelType | null }
+}
+
+export interface QuoteInput {
+  items?: QuoteItem[]
+  discountPercent?: number
+  notes?: string
+  validDays?: number
+}
+
+export interface QuoteSummary {
+  sentThisMonth: { count: number; total: number }
+  acceptedThisMonth: { count: number; total: number }
+  open: { count: number; total: number }
+  waitingFollowUp: number
+  expired: number
+}
+
+export function listQuotes(filter: { status?: QuoteDisplayStatus; dealId?: string } = {}): Promise<Quote[]> {
+  const params = new URLSearchParams()
+  if (filter.status) params.set('status', filter.status)
+  if (filter.dealId) params.set('dealId', filter.dealId)
+  const query = params.toString()
+  return apiFetch<Quote[]>(`/quotes${query ? `?${query}` : ''}`)
+}
+
+export function getQuoteSummary(): Promise<QuoteSummary> {
+  return apiFetch<QuoteSummary>('/quotes/summary')
+}
+
+export function getQuote(id: string): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}`)
+}
+
+export function createQuote(
+  body: QuoteInput & { dealId?: string; contactId?: string; conversationId?: string },
+): Promise<Quote> {
+  return apiFetch<Quote>('/quotes', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function updateQuote(id: string, body: QuoteInput): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}`, { method: 'PATCH', body: JSON.stringify(body) })
+}
+
+export function deleteQuote(id: string): Promise<void> {
+  return apiFetch<void>(`/quotes/${id}`, { method: 'DELETE' })
+}
+
+export function markQuoteSent(id: string, via: 'chat' | 'link' | 'otro', followUpDays?: number): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}/sent`, {
+    method: 'POST',
+    body: JSON.stringify(followUpDays === undefined ? { via } : { via, followUpDays }),
+  })
+}
+
+export function acceptQuote(id: string): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}/accept`, { method: 'POST', body: '{}' })
+}
+
+export function rejectQuote(id: string, reason?: string): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}/reject`, {
+    method: 'POST',
+    body: JSON.stringify(reason ? { reason } : {}),
+  })
+}
+
+export function duplicateQuote(id: string): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}/duplicate`, { method: 'POST', body: '{}' })
+}
+
+export function sendConversationMessage(conversationId: string, content: string): Promise<unknown> {
+  return apiFetch(`/conversations/${conversationId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ content }),
+  })
+}
+
+export interface PublicQuote {
+  business: { name: string; zona: string; horarios: string; web: string; mediosDePago: string }
+  number: number
+  displayStatus: QuoteDisplayStatus
+  items: QuoteItem[]
+  subtotal: number
+  discountPercent: number
+  total: number
+  notes: string
+  validUntil: string | null
+  sentAt: string | null
+  contactName: string | null
+}
+
+export function getPublicQuote(token: string): Promise<PublicQuote> {
+  return apiFetch<PublicQuote>(`/public/quotes/${encodeURIComponent(token)}`)
+}
+
+export function acceptPublicQuote(token: string): Promise<{ displayStatus: QuoteDisplayStatus }> {
+  return apiFetch(`/public/quotes/${encodeURIComponent(token)}/accept`, { method: 'POST', body: '{}' })
 }

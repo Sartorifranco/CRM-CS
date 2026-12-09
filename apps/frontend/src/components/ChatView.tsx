@@ -7,6 +7,7 @@ import { ChannelIcon } from './ChannelIcon.tsx'
 import { DealForm } from './DealForm.tsx'
 import { FollowUpTaskForm } from './FollowUpTaskForm.tsx'
 import { InitialsAvatar } from './InitialsAvatar.tsx'
+import { QuoteEditor, type QuoteEditorTarget } from './QuoteEditor.tsx'
 import { TagChip } from './TagChip.tsx'
 import {
   ApiError,
@@ -133,6 +134,7 @@ export function ChatView({
   const [profileError, setProfileError] = useState<string | null>(null)
   const [isAssigningProfile, setIsAssigningProfile] = useState(false)
   const [dealFormOpen, setDealFormOpen] = useState(false)
+  const [quoteTarget, setQuoteTarget] = useState<QuoteEditorTarget | null>(null)
   const [taskFormOpen, setTaskFormOpen] = useState(false)
   const [tenantTags, setTenantTags] = useState<Tag[]>([])
   const [creatingTag, setCreatingTag] = useState(false)
@@ -671,6 +673,19 @@ export function ChatView({
               <div className="chat-more-actions">
                 <button
                   type="button"
+                  className="btn btn-ink btn-sm"
+                  onClick={() =>
+                    setQuoteTarget({
+                      contactId: conversation.contact.id,
+                      contactName: contactLabel,
+                      conversationId: conversation.id,
+                    })
+                  }
+                >
+                  Armar presupuesto
+                </button>
+                <button
+                  type="button"
                   className="btn btn-ghost btn-sm"
                   onClick={() => {
                     setDealFormOpen((open) => !open)
@@ -834,6 +849,11 @@ export function ChatView({
           )}
         </button>
       </form>
+      <QuoteEditor
+        target={quoteTarget}
+        onClose={() => setQuoteTarget(null)}
+        sendToChat={(conversationId, text) => onSendMessage(conversationId, text)}
+      />
     </div>
   )
 }

@@ -54,13 +54,23 @@ interface CreateBody extends EditableBody {
 }
 
 const quoteInclude = {
+  tenant: { select: { name: true } },
   deal: {
     select: {
       id: true,
       title: true,
       stage: true,
       conversationId: true,
-      contact: { select: { id: true, name: true, externalId: true, channel: { select: { type: true } } } },
+      contact: {
+        select: {
+          id: true,
+          name: true,
+          externalId: true,
+          channel: { select: { type: true } },
+          // La última conversación del cliente, para mandarle el presupuesto por ahí.
+          conversations: { orderBy: { lastMessageAt: { sort: 'desc', nulls: 'last' } }, take: 1, select: { id: true } },
+        },
+      },
     },
   },
 } satisfies Prisma.QuoteInclude;
@@ -94,6 +104,9 @@ function serialize(row: QuoteRow, now = new Date()) {
       stage: row.deal.stage,
       conversationId: row.deal.conversationId,
     },
+    businessName: row.tenant.name,
+    /** Por dónde mandarlo: la conversación de la oportunidad o la última del cliente. */
+    conversationId: row.deal.conversationId ?? row.deal.contact.conversations[0]?.id ?? null,
     contact: {
       id: row.deal.contact.id,
       name: row.deal.contact.name,
