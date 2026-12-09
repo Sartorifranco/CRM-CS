@@ -94,6 +94,13 @@ enum DealStage {
   lost
 }
 
+enum QuoteStatus {
+  draft
+  sent
+  accepted
+  rejected
+}
+
 enum FollowUpTaskStatus {
   pending
   done
@@ -198,6 +205,7 @@ model Tenant {
   campaigns          Campaign[]
   campaignRecipients CampaignRecipient[]
   emailSuppressions  EmailSuppression[]
+  quotes             Quote[]
   deals              Deal[]
   tags               Tag[]
   followUpTasks      FollowUpTask[]
@@ -491,10 +499,48 @@ model Deal {
   conversation  Conversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
   assignedUser  User?          @relation(fields: [assignedUserId], references: [id], onDelete: SetNull)
   followUpTasks FollowUpTask[]
+  quotes        Quote[]
 
   @@index([tenantId])
   @@index([contactId])
   @@index([assignedUserId])
+}
+
+/// Presupuesto de una oportunidad. Una vez enviado no se edita: se duplica (otra versión).
+model Quote {
+  id              String      @id @default(uuid()) @db.Uuid
+  tenantId        String      @db.Uuid
+  dealId          String      @db.Uuid
+  /// Correlativo por empresa: el número que ve el cliente.
+  number          Int
+  status          QuoteStatus @default(draft)
+  /// [{ description, quantity, unitPrice }] con unitPrice en centavos.
+  items           Json        @default("[]")
+  discountPercent Int         @default(0)
+  /// Total en centavos, ya con el descuento.
+  total           Int         @default(0)
+  /// Condiciones: forma de pago, entrega, garantía.
+  notes           String      @default("") @db.Text
+  validUntil      DateTime?
+  /// Para la página pública del presupuesto, sin iniciar sesión.
+  publicToken     String      @unique
+  sentAt          DateTime?
+  /// Por dónde se mandó: chat, link, otro.
+  sentVia         String?
+  respondedAt     DateTime?
+  /// Quién lo aceptó o rechazó: equipo o cliente (desde la página pública).
+  respondedBy     String?
+  rejectReason    String?
+  createdByUserId String?     @db.Uuid
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  deal   Deal   @relation(fields: [dealId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+  @@index([dealId])
 }
 
 model Tag {
