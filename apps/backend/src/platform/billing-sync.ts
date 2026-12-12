@@ -5,6 +5,7 @@ import {
   getPreapproval,
   platformMpAccessToken,
   searchAuthorizedPayments,
+  type AuthorizedPaymentInfo,
   type FetchLike,
 } from '../lib/mercadopago';
 import {
@@ -21,6 +22,7 @@ const FAILED_PAYMENT_STATUSES = new Set([
   'refunded',
   'charged_back',
 ]);
+const SUCCESSFUL_PAYMENT_STATUSES = new Set(['approved']);
 
 export type MercadoPagoFetch = FetchLike;
 
@@ -111,6 +113,74 @@ function parsePendingCheckout(value: unknown): PendingCheckout | null {
   };
 }
 
+export interface PendingChange {
+  id: string;
+  amount: number;
+  extraAgents: number;
+  items: QuoteItemInput[];
+  /** Pagos que Mercado Pago ya informaba al pedir el cambio: ninguno de ellos lo paga. */
+  knownPaymentIds: string[];
+}
+
+export function parsePendingChange(value: unknown): PendingChange | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id !== 'string' || typeof raw.amount !== 'number') {
+    return null;
+  }
+  const items = parseSubscriptionItems(raw.items);
+  if (items.length === 0) {
+    return null;
+  }
+  return {
+    id: raw.id,
+    amount: raw.amount,
+    extraAgents: typeof raw.extraAgents === 'number' ? raw.extraAgents : 0,
+    items,
+    knownPaymentIds: Array.isArray(raw.knownPaymentIds)
+      ? raw.knownPaymentIds.filter((id): id is string => typeof id === 'string')
+      : [],
+  };
+}
+
+/**
+ * Aplica el cambio de plan en espera solo si Mercado Pago informa un pago aprobado posterior al
+ * pedido que cubre el total cotizado.
+ */
+async function applyPaidPendingChange(
+  tenantId: string,
+  pendingChangeValue: unknown,
+  payments: AuthorizedPaymentInfo[],
+): Promise<boolean> {
+  const pending = parsePendingChange(pendingChangeValue);
+  if (!pending) {
+    return false;
+  }
+  const known = new Set(pending.knownPaymentIds);
+  const paid = payments.some(
+    (payment) =>
+      !known.has(payment.id) &&
+      SUCCESSFUL_PAYMENT_STATUSES.has(payment.status) &&
+      payment.amount >= pending.amount,
+  );
+  if (!paid) {
+    return false;
+  }
+  // Condicionado al id: si llega otro cambio entre medio, este no pisa al nuevo.
+  const applied = await prisma.subscription.updateMany({
+    where: { tenantId, pendingChange: { path: ['id'], equals: pending.id } },
+    data: {
+      amount: pending.amount,
+      extraAgents: pending.extraAgents,
+      items: pending.items as unknown as Prisma.InputJsonValue,
+      pendingChange: Prisma.DbNull,
+    },
+  });
+  return applied.count > 0;
+}
+
 /**
  * Pasa el checkout en espera a suscripción vigente cuando Mercado Pago lo autoriza, o lo descarta
  * si se canceló. Mientras siga pendiente no toca nada: el acceso depende del período ya pago.
@@ -152,6 +222,7 @@ async function promotePendingCheckout(tenantId: string): Promise<void> {
       cancelAtPeriodEnd: false,
       pendingPreapprovalId: null,
       pendingCheckout: Prisma.DbNull,
+      pendingChange: Prisma.DbNull,
     },
   });
   if (promoted.count === 0) {
@@ -196,7 +267,14 @@ export async function syncSubscription(tenantId: string): Promise<void> {
 
   const mpStatus = preapproval.status || subscription.mpStatus || 'pending';
   const status = mapMpStatus(mpStatus);
-  const items = parseSubscriptionItems(subscription.items);
+  let items = parseSubscriptionItems(subscription.items);
+  if (status === 'authorized' && (await applyPaidPendingChange(tenantId, subscription.pendingChange, payments))) {
+    const applied = await prisma.subscription.findUniqueOrThrow({
+      where: { tenantId },
+      select: { items: true },
+    });
+    items = parseSubscriptionItems(applied.items);
+  }
   const now = new Date();
 
   const latestPayment = payments
@@ -212,7 +290,7 @@ export async function syncSubscription(tenantId: string): Promise<void> {
       status,
       // Cancelado en MP (también desde la app de MP, no solo con /billing/cancel): el acceso
       // sigue hasta el fin del período y después expira (runBillingCycle).
-      ...(status === 'cancelled' ? { cancelAtPeriodEnd: true } : {}),
+      ...(status === 'cancelled' ? { cancelAtPeriodEnd: true, pendingChange: Prisma.DbNull } : {}),
       // En un checkout que nunca se pagó, Mercado Pago también informa una próxima fecha, pero ahí
       // no hay ningún período cobrado: solo se guarda si la suscripción está o estuvo paga.
       ...(preapproval.nextPaymentDate &&
