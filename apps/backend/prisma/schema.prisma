@@ -255,6 +255,10 @@ model Subscription {
   pendingPreapprovalId String?         @unique
   /// { amount, extraAgents, items, payerEmail, initPoint } de ese checkout.
   pendingCheckout   Json?
+  /// Cambio de plan pedido con /billing/change que todavía no se cobró:
+  /// { id, amount, extraAgents, items, knownPaymentIds }. Se aplica recién cuando Mercado Pago
+  /// informa un pago aprobado nuevo que cubre `amount`.
+  pendingChange     Json?
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
 

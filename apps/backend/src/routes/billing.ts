@@ -1,4 +1,5 @@
-import type { Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { prisma } from '../db/prisma';
 import { recordAudit } from '../lib/audit-log';
@@ -6,12 +7,19 @@ import {
   createPreapproval,
   MercadoPagoError,
   platformMpAccessToken,
+  searchAuthorizedPayments,
   subscriptionBackUrl,
   updatePreapproval,
   type FetchLike,
 } from '../lib/mercadopago';
 import { isTenantAdmin } from '../lib/tenant-admin';
-import { parseSubscriptionItems, setBillingMpFetch, syncSubscription } from '../platform/billing-sync';
+import {
+  parsePendingChange,
+  parseSubscriptionItems,
+  setBillingMpFetch,
+  syncSubscription,
+  type PendingChange,
+} from '../platform/billing-sync';
 import {
   catalogForBilling,
   isBillableProduct,
@@ -86,8 +94,17 @@ function subscriptionPayload(sub: {
   currentPeriodEnd: Date | null;
   cancelAtPeriodEnd: boolean;
   initPoint: string | null;
+  pendingChange: unknown;
 }) {
+  const pendingChange = parsePendingChange(sub.pendingChange);
   return {
+    pendingChange: pendingChange
+      ? {
+          amount: pendingChange.amount,
+          extraAgents: pendingChange.extraAgents,
+          items: pendingChange.items,
+        }
+      : null,
     status: sub.status,
     mpStatus: sub.mpStatus,
     amount: sub.amount,
@@ -314,6 +331,7 @@ export async function registerBillingRoutes(
           payerEmail: user.email,
           initPoint: preapproval.initPoint,
           cancelAtPeriodEnd: false,
+          pendingChange: Prisma.DbNull,
           lastSyncAt: new Date(),
         };
 
@@ -423,29 +441,27 @@ export async function registerBillingRoutes(
       }
 
       try {
-        await updatePreapproval(
+        const fetchImpl = options.mercadoPagoFetch ?? fetch;
+        const knownPayments = await searchAuthorizedPayments(
           token,
           subscription.mpPreapprovalId,
-          { amount: quoted.total },
-          options.mercadoPagoFetch ?? fetch,
+          fetchImpl,
         );
+        await updatePreapproval(token, subscription.mpPreapprovalId, { amount: quoted.total }, fetchImpl);
 
+        // El plan, los asientos y el plan de cada producto siguen siendo los cobrados: el cambio
+        // queda en espera y el sync lo aplica cuando Mercado Pago cobra el total nuevo.
+        const pendingChange: PendingChange = {
+          id: randomUUID(),
+          amount: quoted.total,
+          extraAgents,
+          items,
+          knownPaymentIds: knownPayments.map((payment) => payment.id),
+        };
         await prisma.subscription.update({
           where: { tenantId },
-          data: {
-            amount: quoted.total,
-            extraAgents,
-            items: items as unknown as Prisma.InputJsonValue,
-            cancelAtPeriodEnd: false,
-          },
+          data: { pendingChange: pendingChange as unknown as Prisma.InputJsonValue },
         });
-
-        for (const item of items) {
-          await prisma.tenantProduct.updateMany({
-            where: { tenantId, product: item.product },
-            data: { plan: item.plan },
-          });
-        }
 
         await recordAudit({
           tenantId,
@@ -509,6 +525,7 @@ export async function registerBillingRoutes(
         data: {
           cancelAtPeriodEnd: true,
           mpStatus: 'cancelled',
+          pendingChange: Prisma.DbNull,
         },
       });
 
