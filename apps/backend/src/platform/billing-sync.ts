@@ -158,15 +158,60 @@ async function promotePendingCheckout(tenantId: string): Promise<void> {
     return;
   }
 
-  // Lo que estaba pago y no está en el plan nuevo sigue hasta el fin de su período y después corta.
-  const kept = new Set(checkout.items.map((item) => item.product));
-  for (const item of parseSubscriptionItems(subscription.items)) {
-    if (kept.has(item.product)) continue;
-    await prisma.tenantProduct.updateMany({
-      where: { tenantId, product: item.product, status: 'active', billingExempt: false },
-      data: { status: 'past_due', graceEndsAt: subscription.currentPeriodEnd ?? new Date() },
+  await retireDroppedProducts(
+    tenantId,
+    parseSubscriptionItems(subscription.items),
+    checkout.items,
+    subscription.currentPeriodEnd,
+  );
+}
+
+/**
+ * Lo que estaba pago y no está en la lista nueva sigue hasta el fin de su período y después corta:
+ * queda `past_due` con gracia hasta `currentPeriodEnd` y `runBillingCycle` lo suspende. El sync solo
+ * reactiva lo que sigue en `Subscription.items`, así que no vuelve a `active` sin pagarlo.
+ */
+export async function retireDroppedProducts(
+  tenantId: string,
+  previousItems: QuoteItemInput[],
+  nextItems: QuoteItemInput[],
+  currentPeriodEnd: Date | null,
+): Promise<void> {
+  const kept = new Set(nextItems.map((item) => item.product));
+  const dropped = new Set(
+    previousItems.map((item) => item.product).filter((product) => !kept.has(product)),
+  );
+  for (const product of dropped) {
+    const changed = await prisma.tenantProduct.updateMany({
+      where: { tenantId, product, status: 'active', billingExempt: false },
+      data: { status: 'past_due', graceEndsAt: currentPeriodEnd ?? new Date() },
     });
+    if (changed.count > 0) {
+      await auditProductChange(tenantId, product, 'active', 'past_due', 'removed_from_subscription');
+    }
   }
+}
+
+/**
+ * Serializa los cambios de suscripción de un tenant: Mercado Pago y la base se escriben por
+ * separado, y dos cambios cruzados podían dejar a MP cobrando una lista y la base guardando otra.
+ * Devuelve `null` si ya hay otro cambio en curso (no espera, para no retener conexiones del pool).
+ */
+export async function withBillingLock<T>(
+  tenantId: string,
+  fn: () => Promise<T>,
+): Promise<T | null> {
+  return prisma.$transaction(
+    async (tx) => {
+      const [row] = await tx.$queryRaw<Array<{ locked: boolean }>>`
+        SELECT pg_try_advisory_xact_lock(hashtextextended(${tenantId}::text, 0)) AS locked`;
+      if (!row?.locked) {
+        return null;
+      }
+      return fn();
+    },
+    { maxWait: 10_000, timeout: 60_000 },
+  );
 }
 
 /**
