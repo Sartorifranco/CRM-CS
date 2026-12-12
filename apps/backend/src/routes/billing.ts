@@ -11,7 +11,13 @@ import {
   type FetchLike,
 } from '../lib/mercadopago';
 import { isTenantAdmin } from '../lib/tenant-admin';
-import { parseSubscriptionItems, setBillingMpFetch, syncSubscription } from '../platform/billing-sync';
+import {
+  parseSubscriptionItems,
+  retireDroppedProducts,
+  setBillingMpFetch,
+  syncSubscription,
+  withBillingLock,
+} from '../platform/billing-sync';
 import {
   catalogForBilling,
   isBillableProduct,
@@ -261,112 +267,129 @@ export async function registerBillingRoutes(
         throw error;
       }
 
-      const existing = await prisma.subscription.findUnique({ where: { tenantId } });
-      // Tras cancelar (acceso hasta fin de período) el preapproval viejo ya no sirve: se puede
-      // volver a suscribir sin esperar al próximo sync.
-      if (
-        existing?.status === 'authorized' &&
-        !existing.cancelAtPeriodEnd &&
-        existing.mpStatus !== 'cancelled'
-      ) {
-        return reply.code(409).send({
-          error: 'subscription_active',
-          message: 'Ya hay una suscripción autorizada. Usá change para modificarla.',
+      const result = await withBillingLock(tenantId, async () => {
+        const existing = await prisma.subscription.findUnique({ where: { tenantId } });
+        // Tras cancelar (acceso hasta fin de período) el preapproval viejo ya no sirve: se puede
+        // volver a suscribir sin esperar al próximo sync.
+        if (
+          existing?.status === 'authorized' &&
+          !existing.cancelAtPeriodEnd &&
+          existing.mpStatus !== 'cancelled'
+        ) {
+          return reply.code(409).send({
+            error: 'subscription_active',
+            message: 'Ya hay una suscripción autorizada. Usá change para modificarla.',
+          });
+        }
+
+        const token = platformMpAccessToken();
+        if (!token) {
+          return reply.code(503).send({
+            error: 'billing_not_configured',
+            message: 'El cobro con Mercado Pago no está configurado en el servidor.',
+          });
+        }
+
+        const user = await prisma.user.findFirst({
+          where: { id: request.user.userId, tenantId },
+          select: { email: true },
         });
-      }
+        if (!user) {
+          return reply.code(401).send({ error: 'unauthorized' });
+        }
 
-      const token = platformMpAccessToken();
-      if (!token) {
-        return reply.code(503).send({
-          error: 'billing_not_configured',
-          message: 'El cobro con Mercado Pago no está configurado en el servidor.',
-        });
-      }
-
-      const user = await prisma.user.findFirst({
-        where: { id: request.user.userId, tenantId },
-        select: { email: true },
-      });
-      if (!user) {
-        return reply.code(401).send({ error: 'unauthorized' });
-      }
-
-      try {
-        const preapproval = await createPreapproval(
-          {
-            accessToken: token,
-            reason: 'Suscripción Kora',
-            externalReference: tenantId,
-            payerEmail: user.email,
-            amount: quoted.total,
-            backUrl: subscriptionBackUrl(),
-          },
-          options.mercadoPagoFetch ?? fetch,
-        );
-
-        const data = {
-          mpPreapprovalId: preapproval.id,
-          mpStatus: preapproval.status,
-          status: 'pending' as const,
-          amount: quoted.total,
-          extraAgents,
-          items: items as unknown as Prisma.InputJsonValue,
-          payerEmail: user.email,
-          initPoint: preapproval.initPoint,
-          cancelAtPeriodEnd: false,
-          lastSyncAt: new Date(),
-        };
-
-        // Canceló y todavía corre un período pago: el checkout nuevo espera aparte. Si pisara la
-        // suscripción, abrir un pago y no completarlo dejaría el acceso activo para siempre.
-        const keepsPaidPeriod =
-          existing !== null &&
-          existing.mpPreapprovalId !== null &&
-          existing.cancelAtPeriodEnd &&
-          existing.status !== 'pending';
-        if (keepsPaidPeriod) {
-          await prisma.subscription.update({
-            where: { tenantId },
-            data: {
-              pendingPreapprovalId: preapproval.id,
-              pendingCheckout: {
-                amount: quoted.total,
-                extraAgents,
-                items,
-                payerEmail: user.email,
-                initPoint: preapproval.initPoint,
-              } as unknown as Prisma.InputJsonValue,
-              lastSyncAt: new Date(),
+        try {
+          const preapproval = await createPreapproval(
+            {
+              accessToken: token,
+              reason: 'Suscripción Kora',
+              externalReference: tenantId,
+              payerEmail: user.email,
+              amount: quoted.total,
+              backUrl: subscriptionBackUrl(),
             },
-          });
-        } else {
-          await prisma.subscription.upsert({
-            where: { tenantId },
-            create: { tenantId, ...data },
-            update: data,
-          });
-        }
+            options.mercadoPagoFetch ?? fetch,
+          );
 
-        await recordAudit({
-          tenantId,
-          actorUserId: request.user.userId,
-          action: 'billing.subscribe',
-          entityType: 'subscription',
-          entityId: tenantId,
-          metadata: { amount: quoted.total, items, extraAgents, mpPreapprovalId: preapproval.id },
+          const data = {
+            mpPreapprovalId: preapproval.id,
+            mpStatus: preapproval.status,
+            status: 'pending' as const,
+            amount: quoted.total,
+            extraAgents,
+            items: items as unknown as Prisma.InputJsonValue,
+            payerEmail: user.email,
+            initPoint: preapproval.initPoint,
+            cancelAtPeriodEnd: false,
+            lastSyncAt: new Date(),
+          };
+
+          // Canceló y todavía corre un período pago: el checkout nuevo espera aparte. Si pisara la
+          // suscripción, abrir un pago y no completarlo dejaría el acceso activo para siempre.
+          const keepsPaidPeriod =
+            existing !== null &&
+            existing.mpPreapprovalId !== null &&
+            existing.cancelAtPeriodEnd &&
+            existing.status !== 'pending';
+          if (keepsPaidPeriod) {
+            await prisma.subscription.update({
+              where: { tenantId },
+              data: {
+                pendingPreapprovalId: preapproval.id,
+                pendingCheckout: {
+                  amount: quoted.total,
+                  extraAgents,
+                  items,
+                  payerEmail: user.email,
+                  initPoint: preapproval.initPoint,
+                } as unknown as Prisma.InputJsonValue,
+                lastSyncAt: new Date(),
+              },
+            });
+          } else {
+            await prisma.subscription.upsert({
+              where: { tenantId },
+              create: { tenantId, ...data },
+              update: data,
+            });
+            if (existing) {
+              await retireDroppedProducts(
+                tenantId,
+                parseSubscriptionItems(existing.items),
+                items,
+                existing.currentPeriodEnd,
+              );
+            }
+          }
+
+          await recordAudit({
+            tenantId,
+            actorUserId: request.user.userId,
+            action: 'billing.subscribe',
+            entityType: 'subscription',
+            entityId: tenantId,
+            metadata: { amount: quoted.total, items, extraAgents, mpPreapprovalId: preapproval.id },
+          });
+
+          return { initPoint: preapproval.initPoint };
+        } catch (error) {
+          if (error instanceof MercadoPagoError) {
+            request.log.error({ err: error }, 'No se pudo crear el preapproval');
+            return reply.code(502).send({
+              error: 'billing_provider_error',
+              message: error.message,
+            });
+          }
+          throw error;
+        }
+      });
+      if (result === null) {
+        return reply.code(409).send({
+          error: 'billing_change_in_progress',
+          message: 'Ya hay un cambio de suscripción en curso. Probá de nuevo en unos segundos.',
         });
-
-        return { initPoint: preapproval.initPoint };
-      } catch (error) {
-        if (error instanceof MercadoPagoError) {
-          request.log.error({ err: error }, 'No se pudo crear el preapproval');
-          return reply.code(502).send({
-            error: 'billing_provider_error',
-            message: error.message,
-          });
-        }
-        throw error;
       }
+      return result;
     },
   );
 
@@ -398,76 +421,91 @@ export async function registerBillingRoutes(
         throw error;
       }
 
-      const subscription = await prisma.subscription.findUnique({ where: { tenantId } });
-      if (!subscription?.mpPreapprovalId || subscription.status !== 'authorized') {
-        return reply.code(404).send({
-          error: 'subscription_not_found',
-          message: 'No hay una suscripción autorizada para cambiar.',
-        });
-      }
-      // Cancelada (acceso hasta fin de período): el preapproval de MP no se puede reactivar,
-      // hay que suscribirse de nuevo. Sin esto se des-cancelaba solo en la base.
-      if (subscription.cancelAtPeriodEnd || subscription.mpStatus === 'cancelled') {
+      const result = await withBillingLock(tenantId, async () => {
+        const subscription = await prisma.subscription.findUnique({ where: { tenantId } });
+        if (!subscription?.mpPreapprovalId || subscription.status !== 'authorized') {
+          return reply.code(404).send({
+            error: 'subscription_not_found',
+            message: 'No hay una suscripción autorizada para cambiar.',
+          });
+        }
+        // Cancelada (acceso hasta fin de período): el preapproval de MP no se puede reactivar,
+        // hay que suscribirse de nuevo. Sin esto se des-cancelaba solo en la base.
+        if (subscription.cancelAtPeriodEnd || subscription.mpStatus === 'cancelled') {
+          return reply.code(409).send({
+            error: 'subscription_cancelled',
+            message: 'La suscripción está cancelada. Suscribite de nuevo para cambiar de plan.',
+          });
+        }
+
+        const token = platformMpAccessToken();
+        if (!token) {
+          return reply.code(503).send({
+            error: 'billing_not_configured',
+            message: 'El cobro con Mercado Pago no está configurado en el servidor.',
+          });
+        }
+
+        try {
+          await updatePreapproval(
+            token,
+            subscription.mpPreapprovalId,
+            { amount: quoted.total },
+            options.mercadoPagoFetch ?? fetch,
+          );
+
+          await prisma.subscription.update({
+            where: { tenantId },
+            data: {
+              amount: quoted.total,
+              extraAgents,
+              items: items as unknown as Prisma.InputJsonValue,
+              cancelAtPeriodEnd: false,
+            },
+          });
+
+          for (const item of items) {
+            await prisma.tenantProduct.updateMany({
+              where: { tenantId, product: item.product },
+              data: { plan: item.plan },
+            });
+          }
+          await retireDroppedProducts(
+            tenantId,
+            parseSubscriptionItems(subscription.items),
+            items,
+            subscription.currentPeriodEnd,
+          );
+
+          await recordAudit({
+            tenantId,
+            actorUserId: request.user.userId,
+            action: 'billing.change',
+            entityType: 'subscription',
+            entityId: tenantId,
+            metadata: { amount: quoted.total, items, extraAgents },
+          });
+
+          const updated = await prisma.subscription.findUniqueOrThrow({ where: { tenantId } });
+          return subscriptionPayload(updated);
+        } catch (error) {
+          if (error instanceof MercadoPagoError) {
+            request.log.error({ err: error }, 'No se pudo actualizar el preapproval');
+            return reply.code(502).send({
+              error: 'billing_provider_error',
+              message: error.message,
+            });
+          }
+          throw error;
+        }
+      });
+      if (result === null) {
         return reply.code(409).send({
-          error: 'subscription_cancelled',
-          message: 'La suscripción está cancelada. Suscribite de nuevo para cambiar de plan.',
+          error: 'billing_change_in_progress',
+          message: 'Ya hay un cambio de suscripción en curso. Probá de nuevo en unos segundos.',
         });
       }
-
-      const token = platformMpAccessToken();
-      if (!token) {
-        return reply.code(503).send({
-          error: 'billing_not_configured',
-          message: 'El cobro con Mercado Pago no está configurado en el servidor.',
-        });
-      }
-
-      try {
-        await updatePreapproval(
-          token,
-          subscription.mpPreapprovalId,
-          { amount: quoted.total },
-          options.mercadoPagoFetch ?? fetch,
-        );
-
-        await prisma.subscription.update({
-          where: { tenantId },
-          data: {
-            amount: quoted.total,
-            extraAgents,
-            items: items as unknown as Prisma.InputJsonValue,
-            cancelAtPeriodEnd: false,
-          },
-        });
-
-        for (const item of items) {
-          await prisma.tenantProduct.updateMany({
-            where: { tenantId, product: item.product },
-            data: { plan: item.plan },
-          });
-        }
-
-        await recordAudit({
-          tenantId,
-          actorUserId: request.user.userId,
-          action: 'billing.change',
-          entityType: 'subscription',
-          entityId: tenantId,
-          metadata: { amount: quoted.total, items, extraAgents },
-        });
-
-        const updated = await prisma.subscription.findUniqueOrThrow({ where: { tenantId } });
-        return subscriptionPayload(updated);
-      } catch (error) {
-        if (error instanceof MercadoPagoError) {
-          request.log.error({ err: error }, 'No se pudo actualizar el preapproval');
-          return reply.code(502).send({
-            error: 'billing_provider_error',
-            message: error.message,
-          });
-        }
-        throw error;
-      }
+      return result;
     },
   );
 
