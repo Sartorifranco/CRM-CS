@@ -17,6 +17,7 @@ enum ChannelType {
   email
   webchat
   telegram
+  mercadolibre
 }
 
 enum ChannelStatus {
@@ -91,6 +92,13 @@ enum DealStage {
   negotiation
   won
   lost
+}
+
+enum QuoteStatus {
+  draft
+  sent
+  accepted
+  rejected
 }
 
 enum FollowUpTaskStatus {
@@ -197,6 +205,7 @@ model Tenant {
   campaigns          Campaign[]
   campaignRecipients CampaignRecipient[]
   emailSuppressions  EmailSuppression[]
+  quotes             Quote[]
   deals              Deal[]
   tags               Tag[]
   followUpTasks      FollowUpTask[]
@@ -289,6 +298,8 @@ model Channel {
   id       String        @id @default(uuid()) @db.Uuid
   tenantId String        @db.Uuid
   type     ChannelType
+  /// Nombre que ve el equipo para distinguir números o cuentas del mismo tipo ("Ventas").
+  name     String        @default("")
   status   ChannelStatus @default(disconnected)
   config   Json          @default("{}")
 
@@ -309,11 +320,15 @@ model Contact {
   email      String?
   notes      String?   @db.Text
   metadata   Json      @default("{}")
+  /// La misma persona escribiendo por otro canal o número: apunta a su contacto principal.
+  primaryContactId String? @db.Uuid
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  channel       Channel?       @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  channel        Channel?       @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  primaryContact Contact?       @relation("ContactLinks", fields: [primaryContactId], references: [id], onDelete: SetNull)
+  linkedContacts Contact[]      @relation("ContactLinks")
   conversations Conversation[]
   deals         Deal[]
   appointments  Appointment[]
@@ -324,6 +339,7 @@ model Contact {
   @@index([tenantId])
   @@index([tenantId, email])
   @@index([tenantId, phone])
+  @@index([primaryContactId])
 }
 
 model Conversation {
@@ -475,7 +491,8 @@ model Deal {
   assignedUserId String?   @db.Uuid
   title          String
   /// Valor en centavos de la moneda del tenant. Un entero alcanza; sin multi-moneda.
-  value          Int       @default(0)
+  /// Centavos. BigInt: en pesos, una obra grande supera los 21 millones que entran en un Int.
+  value          BigInt    @default(0)
   stage          DealStage @default(new)
   notes          String    @default("") @db.Text
   // Se setea al pasar a won o lost y se limpia si el negocio se reabre.
@@ -488,10 +505,48 @@ model Deal {
   conversation  Conversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
   assignedUser  User?          @relation(fields: [assignedUserId], references: [id], onDelete: SetNull)
   followUpTasks FollowUpTask[]
+  quotes        Quote[]
 
   @@index([tenantId])
   @@index([contactId])
   @@index([assignedUserId])
+}
+
+/// Presupuesto de una oportunidad. Una vez enviado no se edita: se duplica (otra versión).
+model Quote {
+  id              String      @id @default(uuid()) @db.Uuid
+  tenantId        String      @db.Uuid
+  dealId          String      @db.Uuid
+  /// Correlativo por empresa: el número que ve el cliente.
+  number          Int
+  status          QuoteStatus @default(draft)
+  /// [{ description, quantity, unitPrice }] con unitPrice en centavos.
+  items           Json        @default("[]")
+  discountPercent Int         @default(0)
+  /// Total en centavos, ya con el descuento.
+  total           BigInt      @default(0)
+  /// Condiciones: forma de pago, entrega, garantía.
+  notes           String      @default("") @db.Text
+  validUntil      DateTime?
+  /// Para la página pública del presupuesto, sin iniciar sesión.
+  publicToken     String      @unique
+  sentAt          DateTime?
+  /// Por dónde se mandó: chat, link, otro.
+  sentVia         String?
+  respondedAt     DateTime?
+  /// Quién lo aceptó o rechazó: equipo o cliente (desde la página pública).
+  respondedBy     String?
+  rejectReason    String?
+  createdByUserId String?     @db.Uuid
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  deal   Deal   @relation(fields: [dealId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+  @@index([dealId])
 }
 
 model Tag {

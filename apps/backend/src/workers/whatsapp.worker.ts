@@ -37,7 +37,7 @@ const worker = new Worker<WhatsAppQueueJobData>(
     }
 
     if (job.name === 'disconnect') {
-      await whatsAppAdapter.disconnect(tenantId);
+      await whatsAppAdapter.disconnectChannel(channelId);
       return;
     }
 

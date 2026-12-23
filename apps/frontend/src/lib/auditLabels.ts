@@ -58,6 +58,9 @@ function channelName(value: unknown): string {
   if (value === 'telegram') {
     return 'Telegram'
   }
+  if (value === 'mercadolibre') {
+    return 'Mercado Libre'
+  }
   return 'un canal'
 }
 
@@ -80,6 +83,12 @@ const AUDIT_LABELS: Record<string, AuditPhrase> = {
     `movió la oportunidad de ${stageName(metadata.from)} a ${stageName(metadata.to)}`,
   'deal.assigned': () => 'reasignó la oportunidad',
   'deal.deleted': () => 'borró la oportunidad',
+  'quote.sent': (metadata) => `envió el presupuesto N.º ${String(metadata.number ?? '')}`,
+  'quote.accepted': (metadata) =>
+    metadata.by === 'cliente'
+      ? `registró que el cliente aceptó el presupuesto N.º ${String(metadata.number ?? '')}`
+      : `marcó aceptado el presupuesto N.º ${String(metadata.number ?? '')}`,
+  'quote.rejected': (metadata) => `marcó rechazado el presupuesto N.º ${String(metadata.number ?? '')}`,
   'agent_profile.created': (metadata) => {
     const name = text(metadata.name)
     const role = roleName(metadata.role)

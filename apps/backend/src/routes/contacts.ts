@@ -291,7 +291,9 @@ export async function registerContactRoutes(app: FastifyInstance): Promise<void>
           return reply.code(400).send({ error: 'invalid_id' });
         }
 
-        const filters: Prisma.ContactWhereInput[] = [{ tenantId }];
+        // Los contactos agrupados con otro (la misma persona por otro canal) se ven en la ficha
+        // del principal, no como filas sueltas.
+        const filters: Prisma.ContactWhereInput[] = [{ tenantId, primaryContactId: null }];
         if (q) {
           filters.push({
             OR: [
@@ -436,6 +438,11 @@ export async function registerContactRoutes(app: FastifyInstance): Promise<void>
               createdAt: true,
               updatedAt: true,
               channel: { select: { type: true } },
+              primaryContact: { select: { id: true, name: true } },
+              linkedContacts: {
+                orderBy: { createdAt: 'asc' },
+                select: { id: true, name: true, channel: { select: { type: true, name: true } } },
+              },
               tags: { select: tagSelect, orderBy: { name: 'asc' } },
               conversations: {
                 orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
@@ -527,6 +534,13 @@ export async function registerContactRoutes(app: FastifyInstance): Promise<void>
             notes: contact.notes,
             externalId: contact.externalId,
             channelType: contact.channel?.type ?? null,
+            primaryContact: contact.primaryContact,
+            linkedContacts: contact.linkedContacts.map((row) => ({
+              id: row.id,
+              name: row.name,
+              channelType: row.channel?.type ?? null,
+              channelName: row.channel?.name ?? '',
+            })),
             createdAt: contact.createdAt,
             updatedAt: contact.updatedAt,
             tags: contact.tags,
@@ -536,7 +550,7 @@ export async function registerContactRoutes(app: FastifyInstance): Promise<void>
               status: row.status,
               lastMessageAt: row.lastMessageAt,
             })),
-            deals: contact.deals,
+            deals: contact.deals.map((deal) => ({ ...deal, value: Number(deal.value) })),
             appointments: contact.appointments,
             orders: orders.map((row) => ({
               ...row,

@@ -9,6 +9,7 @@ import {
   type StoreNotifyJobData,
 } from '../../queues/store-notify';
 import { expirePendingOrders, setOrderPaymentFetch } from './order-payment';
+import { TEST_PASSWORD } from '../../test-support/passwords';
 
 /** Cola no-op para que syncOrderPayment no deje conexiones Redis abiertas. */
 function noopNotifyQueue() {
@@ -131,7 +132,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
       companyName,
       name: 'Admin',
       email,
-      password: 'Sup3rSecret123',
+      password: TEST_PASSWORD,
       acceptedTerms: true,
     },
   });

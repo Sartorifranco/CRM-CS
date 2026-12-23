@@ -238,9 +238,64 @@ export async function confirmPasswordReset(token: string, newPassword: string): 
   })
 }
 
-export async function disconnectWhatsApp(): Promise<{ channelId: string; status: string }> {
+export async function disconnectWhatsApp(
+  channelId?: string,
+): Promise<{ channelId: string; status: string }> {
   return apiFetch<{ channelId: string; status: string }>('/channels/whatsapp/disconnect', {
     method: 'POST',
+    body: JSON.stringify(channelId ? { channelId } : {}),
+  })
+}
+
+export interface MercadoLibreAuthorizeInput {
+  channelId?: string
+  name?: string
+  clientId: string
+  clientSecret?: string
+  redirectUri: string
+}
+
+/** Guarda los datos de la app y devuelve la página de Mercado Libre donde se autoriza la cuenta. */
+export function authorizeMercadoLibre(
+  body: MercadoLibreAuthorizeInput,
+): Promise<{ channelId: string; authUrl: string }> {
+  return apiFetch('/channels/mercadolibre/authorize', { method: 'POST', body: JSON.stringify(body) })
+}
+
+/** `code`: el código o la dirección entera a la que volvió el navegador. */
+export function connectMercadoLibre(
+  code: string,
+  channelId?: string,
+): Promise<{ channelId: string; status: string; nickname: string }> {
+  return apiFetch('/channels/mercadolibre/connect', {
+    method: 'POST',
+    body: JSON.stringify(channelId ? { channelId, code } : { code }),
+  })
+}
+
+export function disconnectMercadoLibre(channelId: string): Promise<{ channelId: string; status: string }> {
+  return apiFetch('/channels/mercadolibre/disconnect', { method: 'POST', body: JSON.stringify({ channelId }) })
+}
+
+export interface MercadoLibreDetails {
+  id: string
+  name: string
+  status: Channel['status']
+  clientId: string
+  redirectUri: string
+  hasSecret: boolean
+  nickname: string | null
+}
+
+export function getMercadoLibreDetails(channelId: string): Promise<MercadoLibreDetails> {
+  return apiFetch(`/channels/mercadolibre/${channelId}`)
+}
+
+/** Nombre que ve el equipo para distinguir números o cuentas del mismo tipo. */
+export async function renameChannel(channelId: string, name: string): Promise<Channel> {
+  return apiFetch<Channel>(`/channels/${channelId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name }),
   })
 }
 
@@ -297,7 +352,11 @@ export async function disconnectTelegram(): Promise<{ channelId: string; status:
 
 export interface Channel {
   id: string
-  type: 'whatsapp' | 'email' | 'webchat' | 'telegram'
+  type: 'whatsapp' | 'email' | 'webchat' | 'telegram' | 'mercadolibre'
+  /** "Ventas", "Administración"… vacío si no tiene. */
+  name?: string
+  /** Cuenta conectada (apodo de Mercado Libre). */
+  account?: string
   status: 'disconnected' | 'pending_qr' | 'connected' | 'error'
   greeting?: string
   accentColor?: string
@@ -455,6 +514,7 @@ export interface MetricsChannelCounts {
   email: number
   webchat: number
   telegram: number
+  mercadolibre: number
 }
 
 export interface MetricsDay {
@@ -753,7 +813,7 @@ export function sendCampaign(id: string): Promise<CampaignSummary> {
 
 export type DealStage = 'new' | 'qualifying' | 'proposal' | 'negotiation' | 'won' | 'lost'
 
-export type ContactChannelType = 'whatsapp' | 'email' | 'webchat' | 'telegram'
+export type ContactChannelType = 'whatsapp' | 'email' | 'webchat' | 'telegram' | 'mercadolibre'
 
 export interface DealContact {
   id: string
@@ -787,6 +847,10 @@ export interface ContactSearchResult {
 export interface ContactDetail extends ContactListItem {
   notes: string | null
   updatedAt: string
+  /** Si es la misma persona que otro contacto, el principal. */
+  primaryContact: { id: string; name: string } | null
+  /** Otros contactos de la misma persona (otro número o canal). */
+  linkedContacts: Array<{ id: string; name: string; channelType: ContactChannelType | null; channelName: string }>
   conversations: Array<{
     id: string
     channelType: ContactChannelType
@@ -1068,6 +1132,7 @@ export function getTasks(query?: {
 
 export interface OutboundConversationInput {
   channel: 'whatsapp' | 'email'
+  channelId?: string
   to: string
   name?: string
   subject?: string
@@ -1087,6 +1152,7 @@ export type NotificationType =
   | 'task_due'
   | 'appointment'
   | 'pending_ai'
+  | 'quote_accepted'
 
 export interface AppNotification {
   id: string
@@ -1399,7 +1465,7 @@ export interface SuperAdminSubscription {
 
 export interface SuperAdminChannel {
   id: string
-  type: 'whatsapp' | 'email' | 'webchat' | 'telegram'
+  type: 'whatsapp' | 'email' | 'webchat' | 'telegram' | 'mercadolibre'
   status: 'disconnected' | 'pending_qr' | 'connected' | 'error'
 }
 
@@ -1929,4 +1995,199 @@ export function reorderProductImages(productId: string, imageIds: string[]): Pro
 
 export function deleteProductImage(id: string): Promise<void> {
   return apiFetch<void>(`/store/images/${id}`, { method: 'DELETE' })
+}
+
+// ---------------------------------------------------------------------------
+// Presupuestos
+// ---------------------------------------------------------------------------
+
+export interface QuoteItem {
+  description: string
+  quantity: number
+  /** Centavos. */
+  unitPrice: number
+}
+
+export type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'rejected'
+/** "expired" no se guarda: es un enviado con la validez vencida. */
+export type QuoteDisplayStatus = QuoteStatus | 'expired'
+
+export interface Quote {
+  id: string
+  number: number
+  status: QuoteStatus
+  displayStatus: QuoteDisplayStatus
+  items: QuoteItem[]
+  subtotal: number
+  discountPercent: number
+  total: number
+  notes: string
+  validUntil: string | null
+  publicToken: string
+  sentAt: string | null
+  sentVia: string | null
+  respondedAt: string | null
+  respondedBy: string | null
+  rejectReason: string | null
+  createdAt: string
+  updatedAt: string
+  deal: { id: string; title: string; stage: string; conversationId: string | null }
+  businessName: string
+  /** Por dónde mandarlo: la conversación de la oportunidad o la última del cliente. */
+  conversationId: string | null
+  contact: { id: string; name: string | null; externalId: string | null; channelType: ContactChannelType | null }
+}
+
+export interface QuoteInput {
+  items?: QuoteItem[]
+  discountPercent?: number
+  notes?: string
+  validDays?: number
+}
+
+export interface QuoteSummary {
+  sentThisMonth: { count: number; total: number }
+  acceptedThisMonth: { count: number; total: number }
+  open: { count: number; total: number }
+  waitingFollowUp: number
+  expired: number
+}
+
+export function listQuotes(filter: { status?: QuoteDisplayStatus; dealId?: string } = {}): Promise<Quote[]> {
+  const params = new URLSearchParams()
+  if (filter.status) params.set('status', filter.status)
+  if (filter.dealId) params.set('dealId', filter.dealId)
+  const query = params.toString()
+  return apiFetch<Quote[]>(`/quotes${query ? `?${query}` : ''}`)
+}
+
+export function getQuoteSummary(): Promise<QuoteSummary> {
+  return apiFetch<QuoteSummary>('/quotes/summary')
+}
+
+export function getQuote(id: string): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}`)
+}
+
+export function createQuote(
+  body: QuoteInput & { dealId?: string; contactId?: string; conversationId?: string },
+): Promise<Quote> {
+  return apiFetch<Quote>('/quotes', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function updateQuote(id: string, body: QuoteInput): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}`, { method: 'PATCH', body: JSON.stringify(body) })
+}
+
+export function deleteQuote(id: string): Promise<void> {
+  return apiFetch<void>(`/quotes/${id}`, { method: 'DELETE' })
+}
+
+export function markQuoteSent(id: string, via: 'chat' | 'link' | 'otro', followUpDays?: number): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}/sent`, {
+    method: 'POST',
+    body: JSON.stringify(followUpDays === undefined ? { via } : { via, followUpDays }),
+  })
+}
+
+export function acceptQuote(id: string): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}/accept`, { method: 'POST', body: '{}' })
+}
+
+export function rejectQuote(id: string, reason?: string): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}/reject`, {
+    method: 'POST',
+    body: JSON.stringify(reason ? { reason } : {}),
+  })
+}
+
+export function duplicateQuote(id: string): Promise<Quote> {
+  return apiFetch<Quote>(`/quotes/${id}/duplicate`, { method: 'POST', body: '{}' })
+}
+
+export function sendConversationMessage(conversationId: string, content: string): Promise<unknown> {
+  return apiFetch(`/conversations/${conversationId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ content }),
+  })
+}
+
+export interface PublicQuote {
+  business: { name: string; zona: string; horarios: string; web: string; mediosDePago: string }
+  number: number
+  displayStatus: QuoteDisplayStatus
+  items: QuoteItem[]
+  subtotal: number
+  discountPercent: number
+  total: number
+  notes: string
+  validUntil: string | null
+  sentAt: string | null
+  contactName: string | null
+}
+
+export function getPublicQuote(token: string): Promise<PublicQuote> {
+  return apiFetch<PublicQuote>(`/public/quotes/${encodeURIComponent(token)}`)
+}
+
+export function acceptPublicQuote(token: string): Promise<{ displayStatus: QuoteDisplayStatus }> {
+  return apiFetch(`/public/quotes/${encodeURIComponent(token)}/accept`, { method: 'POST', body: '{}' })
+}
+
+// ---------------------------------------------------------------------------
+// Historial del cliente
+// ---------------------------------------------------------------------------
+
+export type ContactHistoryItem =
+  | {
+      type: 'conversation'
+      at: string
+      id: string
+      channelType: ContactChannelType
+      channelName: string
+      status: string
+      firstMessage: string | null
+      messageCount: number
+    }
+  | { type: 'quote'; at: string; id: string; number: number; total: number; status: QuoteDisplayStatus; itemsSummary: string }
+  | { type: 'won' | 'lost'; at: string; id: string; title: string; value: number }
+  | { type: 'appointment'; at: string; id: string; title: string; status: string }
+  | { type: 'order'; at: string; id: string; number: number; total: number; status: string }
+
+export interface ContactHistory {
+  summary: {
+    firstContactAt: string | null
+    lastContactAt: string | null
+    conversations: number
+    purchases: { count: number; total: number }
+    openQuotes: { count: number; total: number }
+    channels: Array<{ type: ContactChannelType; name: string }>
+  }
+  items: ContactHistoryItem[]
+}
+
+export interface ContactDuplicate {
+  id: string
+  name: string
+  phone: string | null
+  email: string | null
+  channelType: ContactChannelType | null
+  channelName: string
+}
+
+export function getContactHistory(contactId: string): Promise<ContactHistory> {
+  return apiFetch<ContactHistory>(`/contacts/${contactId}/history`)
+}
+
+export function getContactDuplicates(contactId: string): Promise<ContactDuplicate[]> {
+  return apiFetch<ContactDuplicate[]>(`/contacts/${contactId}/duplicates`)
+}
+
+/** Agrupa a `otherId` como la misma persona que `contactId`. */
+export function linkContacts(contactId: string, otherId: string): Promise<{ primaryContactId: string }> {
+  return apiFetch(`/contacts/${contactId}/link`, { method: 'POST', body: JSON.stringify({ contactId: otherId }) })
+}
+
+export function unlinkContact(contactId: string): Promise<{ ok: true }> {
+  return apiFetch(`/contacts/${contactId}/unlink`, { method: 'POST', body: '{}' })
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useToast } from '../context/ToastContext.tsx'
 import { useConfirm } from '../components/ConfirmDialog.tsx'
-import { ApiError, apiFetch, disconnectWhatsApp } from '../lib/api.ts'
+import { ApiError, apiFetch, disconnectWhatsApp, renameChannel } from '../lib/api.ts'
 import { type Channel } from '../pages/SettingsPage.tsx'
 import { ChannelIcon } from './ChannelIcon.tsx'
 
@@ -18,7 +18,13 @@ interface QrResponse {
 interface WhatsAppSettingsProps {
   channel: Channel | null
   onChannelUpdate: (updatedChannel: Channel) => void
+  /** Tarjeta para sumar otro número: pide el nombre y crea un canal nuevo al conectar. */
+  isNew?: boolean
+  onCancelNew?: () => void
 }
+
+/** Ejemplos para que se entienda para qué sirve el nombre. */
+const NAME_PLACEHOLDER = 'Ventas, Administración, Sucursal centro…'
 
 function statusTag(status: Channel['status'], isConnecting: boolean, hasQr: boolean) {
   if (isConnecting && !hasQr) {
@@ -36,14 +42,19 @@ function statusTag(status: Channel['status'], isConnecting: boolean, hasQr: bool
   return { label: 'Desconectado', className: 'tag tag-neutral' }
 }
 
-export function WhatsAppSettings({ channel, onChannelUpdate }: WhatsAppSettingsProps) {
+export function WhatsAppSettings({ channel, onChannelUpdate, isNew = false, onCancelNew }: WhatsAppSettingsProps) {
   const toast = useToast()
   const confirm = useConfirm()
   const [error, setError] = useState<string | null>(null)
+  const [newName, setNewName] = useState('')
+  const [editingName, setEditingName] = useState(false)
+  const [nameDraft, setNameDraft] = useState('')
+  const [isSavingName, setIsSavingName] = useState(false)
   const [qrCode, setQrCode] = useState<string | null>(null)
   const [connectingId, setConnectingId] = useState<string | null>(null)
   const [isDisconnecting, setIsDisconnecting] = useState(false)
   const startedAt = useRef<number>(0)
+  const title = channel?.name?.trim() ? `WhatsApp · ${channel.name.trim()}` : isNew ? 'Otro número de WhatsApp' : 'WhatsApp'
 
   const stopConnecting = useCallback(() => {
     setConnectingId(null)
@@ -101,26 +112,28 @@ export function WhatsAppSettings({ channel, onChannelUpdate }: WhatsAppSettingsP
     setError(null)
     setQrCode(null)
     try {
-      const data = await apiFetch<{ channelId: string; status: Channel['status'] }>(
+      const body = channel?.id
+        ? { channelId: channel.id }
+        : isNew
+          ? { addNew: true, ...(newName.trim() ? { name: newName.trim() } : {}) }
+          : {}
+      const data = await apiFetch<{ channelId: string; name?: string; status: Channel['status'] }>(
         '/channels/whatsapp/connect',
-        {
-          method: 'POST',
-          body: JSON.stringify(channel?.id ? { channelId: channel.id } : {}),
-        },
+        { method: 'POST', body: JSON.stringify(body) },
       )
-      onChannelUpdate({ id: data.channelId, type: 'whatsapp', status: data.status })
+      onChannelUpdate({ id: data.channelId, type: 'whatsapp', name: data.name, status: data.status })
       startedAt.current = Date.now()
       setConnectingId(data.channelId)
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'No se pudo iniciar la conexión con WhatsApp.')
     }
-  }, [channel?.id, onChannelUpdate])
+  }, [channel?.id, isNew, newName, onChannelUpdate])
 
   const handleDisconnect = useCallback(async () => {
     if (!channel?.id) return
     const accepted = await confirm({
       title: 'Desconectar WhatsApp',
-      message: '¿Desconectar WhatsApp? Vas a tener que volver a escanear el código QR.',
+      message: `¿Desconectar ${title}? Vas a tener que volver a escanear el código QR.`,
       confirmLabel: 'Desconectar',
       tone: 'danger',
     })
@@ -130,7 +143,7 @@ export function WhatsAppSettings({ channel, onChannelUpdate }: WhatsAppSettingsP
     setIsDisconnecting(true)
     setError(null)
     try {
-      const data = await disconnectWhatsApp()
+      const data = await disconnectWhatsApp(channel.id)
       onChannelUpdate({ id: data.channelId, type: 'whatsapp', status: data.status as Channel['status'] })
       toast.success('WhatsApp desconectado.')
     } catch (caught) {
@@ -140,7 +153,21 @@ export function WhatsAppSettings({ channel, onChannelUpdate }: WhatsAppSettingsP
     } finally {
       setIsDisconnecting(false)
     }
-  }, [channel?.id, onChannelUpdate, toast, confirm])
+  }, [channel?.id, title, onChannelUpdate, toast, confirm])
+
+  const handleSaveName = useCallback(async () => {
+    if (!channel?.id) return
+    setIsSavingName(true)
+    try {
+      const updated = await renameChannel(channel.id, nameDraft.trim())
+      onChannelUpdate({ ...channel, name: updated.name ?? nameDraft.trim() })
+      setEditingName(false)
+    } catch (caught) {
+      toast.error(caught instanceof ApiError ? caught.message : 'No se pudo cambiar el nombre.')
+    } finally {
+      setIsSavingName(false)
+    }
+  }, [channel, nameDraft, onChannelUpdate, toast])
 
   const isConnecting = connectingId !== null
   const status = channel?.status ?? 'disconnected'
@@ -151,8 +178,12 @@ export function WhatsAppSettings({ channel, onChannelUpdate }: WhatsAppSettingsP
       <div className="channel-card-head">
         <ChannelIcon channel="whatsapp" />
         <div className="channel-card-copy">
-          <h3 className="h3">WhatsApp</h3>
-          <p className="muted">Vinculá tu número para atender chats desde Kora.</p>
+          <h3 className="h3">{title}</h3>
+          <p className="muted">
+            {isNew
+              ? 'Poné un nombre para reconocerlo y escaneá el código con ese teléfono.'
+              : 'Vinculá tu número para atender chats desde Kora.'}
+          </p>
         </div>
         <span className={tag.className}>{tag.label}</span>
         {status === 'connected' && !isConnecting ? (
@@ -175,7 +206,64 @@ export function WhatsAppSettings({ channel, onChannelUpdate }: WhatsAppSettingsP
             Cancelar
           </button>
         ) : null}
+        {isNew && !isConnecting && onCancelNew ? (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onCancelNew}>
+            Cancelar
+          </button>
+        ) : null}
+        {channel && !editingName && !isConnecting ? (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              setNameDraft(channel.name ?? '')
+              setEditingName(true)
+            }}
+          >
+            {channel.name?.trim() ? 'Cambiar nombre' : 'Ponerle nombre'}
+          </button>
+        ) : null}
       </div>
+
+      {isNew && !isConnecting ? (
+        <div className="settings-form">
+          <label htmlFor="whatsapp-new-name">Nombre del número</label>
+          <input
+            type="text"
+            id="whatsapp-new-name"
+            value={newName}
+            maxLength={60}
+            placeholder={NAME_PLACEHOLDER}
+            onChange={(event) => setNewName(event.target.value)}
+          />
+        </div>
+      ) : null}
+
+      {editingName ? (
+        <form
+          className="settings-form channel-name-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void handleSaveName()
+          }}
+        >
+          <input
+            type="text"
+            value={nameDraft}
+            maxLength={60}
+            placeholder={NAME_PLACEHOLDER}
+            aria-label="Nombre del número"
+            autoFocus
+            onChange={(event) => setNameDraft(event.target.value)}
+          />
+          <button type="submit" className="btn btn-ink btn-sm" disabled={isSavingName}>
+            {isSavingName ? 'Guardando…' : 'Guardar'}
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingName(false)}>
+            Cancelar
+          </button>
+        </form>
+      ) : null}
 
       {error && (
         <p className="form-error" role="alert">
@@ -197,5 +285,59 @@ export function WhatsAppSettings({ channel, onChannelUpdate }: WhatsAppSettingsP
         <p className="muted">Generando el código QR… puede tardar hasta un minuto la primera vez.</p>
       ) : null}
     </div>
+  )
+}
+
+interface WhatsAppNumbersProps {
+  channels: Channel[]
+  onChannelUpdate: (updatedChannel: Channel) => void
+}
+
+/** Todos los números de WhatsApp de la empresa, cada uno con su sesión, y el botón para sumar otro. */
+export function WhatsAppNumbers({ channels, onChannelUpdate }: WhatsAppNumbersProps) {
+  const [adding, setAdding] = useState(false)
+  // Mientras se escanea el QR del número nuevo, su tarjeta sigue siendo la de "agregar".
+  const [newChannelId, setNewChannelId] = useState<string | null>(null)
+
+  const finishAdding = useCallback(() => {
+    setAdding(false)
+    setNewChannelId(null)
+  }, [])
+
+  const handleNewUpdate = useCallback(
+    (updated: Channel) => {
+      onChannelUpdate(updated)
+      setNewChannelId(updated.id)
+      if (updated.status === 'connected') {
+        finishAdding()
+      }
+    },
+    [onChannelUpdate, finishAdding],
+  )
+
+  if (channels.length === 0) {
+    return <WhatsAppSettings channel={null} onChannelUpdate={onChannelUpdate} />
+  }
+
+  return (
+    <>
+      {channels
+        .filter((channel) => !adding || channel.id !== newChannelId)
+        .map((channel) => (
+          <WhatsAppSettings key={channel.id} channel={channel} onChannelUpdate={onChannelUpdate} />
+        ))}
+      {adding ? (
+        <WhatsAppSettings
+          channel={null}
+          isNew
+          onChannelUpdate={handleNewUpdate}
+          onCancelNew={finishAdding}
+        />
+      ) : (
+        <button type="button" className="btn btn-ghost channel-add" onClick={() => setAdding(true)}>
+          + Agregar otro número de WhatsApp
+        </button>
+      )}
+    </>
   )
 }

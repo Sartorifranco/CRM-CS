@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'node:test';
 import bcrypt from 'bcryptjs';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { prisma } from '../db/prisma';
+import { TEST_PASSWORD } from '../test-support/passwords';
 
 process.env.JWT_SECRET ??= 'test-secret-para-integration-tests';
 
@@ -26,7 +27,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
   const res = await app.inject({
     method: 'POST',
     url: '/auth/register',
-    payload: { companyName, name: 'Admin', email, password: 'Sup3rSecret123', acceptedTerms: true },
+    payload: { companyName, name: 'Admin', email, password: TEST_PASSWORD, acceptedTerms: true },
   });
   assert.equal(res.statusCode, 201, `register falló: ${res.body}`);
   const body = res.json<{ token: string }>();
@@ -36,7 +37,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
 
 async function createSuperAdmin(name: string) {
   const email = `${unique(name.replace(/\s+/g, '').toLowerCase())}@example.com`;
-  const password = 'Sup3rSecret123';
+  const password = TEST_PASSWORD;
   const passwordHash = await bcrypt.hash(password, 10);
   const superAdmin = await prisma.superAdmin.create({
     data: { email, passwordHash, name },

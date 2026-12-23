@@ -3,6 +3,7 @@ import { after, afterEach, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from '../db/prisma';
 import { getWhatsAppConnectQueue } from '../queues/whatsapp';
+import { TEST_PASSWORD } from '../test-support/passwords';
 
 // Estos tests son los únicos del suite que encolan jobs reales (connect/disconnect
 // de WhatsApp), lo que abre una conexión Redis a nivel de módulo (singleton en
@@ -33,7 +34,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
   const res = await app.inject({
     method: 'POST',
     url: '/auth/register',
-    payload: { companyName, name: 'Admin', email, password: 'Sup3rSecret123', acceptedTerms: true },
+    payload: { companyName, name: 'Admin', email, password: TEST_PASSWORD, acceptedTerms: true },
   });
   assert.equal(res.statusCode, 201, `register falló: ${res.body}`);
   const body = res.json<{ token: string }>();

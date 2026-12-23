@@ -10,7 +10,8 @@ export type NotificationType =
   | 'assigned'
   | 'task_due'
   | 'appointment'
-  | 'pending_ai';
+  | 'pending_ai'
+  | 'quote_accepted';
 
 export interface NotificationItem {
   id: string;
@@ -86,7 +87,7 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
     const nextDay = new Date(now.getTime() + DAY_MS);
 
     try {
-      const [escalated, assigned, tasks, appointments, pendingReplies] = await Promise.all([
+      const [escalated, assigned, tasks, appointments, pendingReplies, acceptedQuotes] = await Promise.all([
         prisma.conversation.findMany({
           where: {
             tenantId,
@@ -165,6 +166,25 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
             },
           },
         }),
+        // Presupuestos que el cliente aceptó desde el link en la última semana.
+        prisma.quote.findMany({
+          where: {
+            tenantId,
+            status: 'accepted',
+            respondedBy: 'cliente',
+            respondedAt: { gte: new Date(Date.now() - 7 * DAY_MS) },
+          },
+          orderBy: { respondedAt: 'desc' },
+          take: NOTIFICATIONS_LIMIT,
+          select: {
+            id: true,
+            number: true,
+            total: true,
+            respondedAt: true,
+            dealId: true,
+            deal: { select: { contact: contactWithChannel } },
+          },
+        }),
       ]);
 
       const items: NotificationItem[] = [];
@@ -188,6 +208,17 @@ export async function registerNotificationRoutes(app: FastifyInstance): Promise<
           detail: 'Conversación a tu cargo',
           at: (row.lastMessageAt ?? row.createdAt).toISOString(),
           link: `/bandeja?conversation=${row.id}`,
+        });
+      }
+
+      for (const row of acceptedQuotes) {
+        items.push({
+          id: `quote:${row.id}`,
+          type: 'quote_accepted',
+          title: `Presupuesto aceptado · ${contactLabel(row.deal.contact)}`,
+          detail: `El cliente aceptó el N.º ${row.number} desde el link`,
+          at: (row.respondedAt ?? new Date()).toISOString(),
+          link: `/presupuestos?quote=${row.id}`,
         });
       }
 

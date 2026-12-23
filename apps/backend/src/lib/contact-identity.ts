@@ -1,4 +1,5 @@
 import type { ChannelType, Contact, Prisma } from '@prisma/client';
+import { autoLinkNewContact } from './contact-history';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_MIN_DIGITS = 8;
@@ -137,7 +138,7 @@ export async function resolveChannelContact(
     });
   }
 
-  return tx.contact.create({
+  const created = await tx.contact.create({
     data: {
       tenantId: params.tenantId,
       channelId: params.channelId,
@@ -147,4 +148,7 @@ export async function resolveChannelContact(
       email: identity.email ?? null,
     },
   });
+  // La misma persona escribiendo a otro número o canal: queda agrupada con la que ya conocemos.
+  const primaryContactId = await autoLinkNewContact(tx, created);
+  return primaryContactId ? { ...created, primaryContactId } : created;
 }

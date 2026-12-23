@@ -17,6 +17,7 @@ import {
   storeNotifyJobId,
   type StoreNotifyJobData,
 } from '../../queues/store-notify';
+import { TEST_PASSWORD } from '../../test-support/passwords';
 
 process.env.JWT_SECRET ??= 'test-secret-para-integration-tests';
 process.env.PUBLIC_APP_URL ??= 'https://app.test';
@@ -144,7 +145,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
       companyName,
       name: 'Admin',
       email,
-      password: 'Sup3rSecret123',
+      password: TEST_PASSWORD,
       acceptedTerms: true,
     },
   });

@@ -11,6 +11,7 @@ import {
   escalateFailedReply,
   processAiReplyJob,
 } from './ai-reply.worker';
+import { TEST_PASSWORD } from '../test-support/passwords';
 
 process.env.JWT_SECRET ??= 'test-secret-para-integration-tests';
 
@@ -28,7 +29,7 @@ async function register(app: FastifyInstance) {
   const res = await app.inject({
     method: 'POST',
     url: '/auth/register',
-    payload: { companyName: 'Robusta', name: 'Admin', email, password: 'Sup3rSecret123', acceptedTerms: true },
+    payload: { companyName: 'Robusta', name: 'Admin', email, password: TEST_PASSWORD, acceptedTerms: true },
   });
   assert.equal(res.statusCode, 201, res.body);
   const user = await prisma.user.findUniqueOrThrow({ where: { email } });
@@ -180,7 +181,7 @@ describe('atención sin mensajes perdidos (integración)', () => {
     const login = await app.inject({
       method: 'POST',
       url: '/auth/login',
-      payload: { email, password: 'Sup3rSecret123' },
+      payload: { email, password: TEST_PASSWORD },
     });
     const agentToken = login.json<{ token: string }>().token;
     for (const channel of ['whatsapp', 'email', 'telegram', 'webchat']) {
