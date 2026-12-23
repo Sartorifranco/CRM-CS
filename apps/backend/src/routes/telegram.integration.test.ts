@@ -5,6 +5,7 @@ import { prisma } from '../db/prisma';
 import { pollTelegramChannel } from '../channels/telegram/poll';
 import { messagesFromUpdates, setTelegramFetch, type TelegramFetch } from '../channels/telegram/telegram-api';
 import { getTelegramPollQueue } from '../queues/telegram';
+import { TEST_PASSWORD } from '../test-support/passwords';
 
 process.env.JWT_SECRET ??= 'test-secret-para-integration-tests';
 
@@ -52,7 +53,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
   const res = await app.inject({
     method: 'POST',
     url: '/auth/register',
-    payload: { companyName, name: 'Admin', email, password: 'Sup3rSecret123', acceptedTerms: true },
+    payload: { companyName, name: 'Admin', email, password: TEST_PASSWORD, acceptedTerms: true },
   });
   assert.equal(res.statusCode, 201, `register falló: ${res.body}`);
   const body = res.json<{ token: string }>();

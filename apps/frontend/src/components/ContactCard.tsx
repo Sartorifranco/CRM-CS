@@ -17,13 +17,7 @@ import { CHANNEL_LABEL, ChannelIcon } from './ChannelIcon.tsx'
 import { InitialsAvatar } from './InitialsAvatar.tsx'
 import { ListSkeleton } from './Skeleton.tsx'
 import { TagChip } from './TagChip.tsx'
-
-const CONV_STATUS_LABEL: Record<string, string> = {
-  bot: 'Con IA',
-  needs_human: 'Intervención',
-  human: 'Con una persona',
-  closed: 'Cerrada',
-}
+import { ContactHistory } from './ContactHistory.tsx'
 
 const STAGE_LABEL: Record<string, string> = {
   new: 'Nuevo',
@@ -32,22 +26,6 @@ const STAGE_LABEL: Record<string, string> = {
   negotiation: 'Negociando',
   won: 'Ganado',
   lost: 'Perdido',
-}
-
-const APPT_STATUS_LABEL: Record<string, string> = {
-  scheduled: 'Agendado',
-  completed: 'Completado',
-  cancelled: 'Cancelado',
-}
-
-const ORDER_STATUS_LABEL: Record<string, string> = {
-  pending_payment: 'Pendiente de pago',
-  paid: 'Pagado',
-  preparing: 'Preparando',
-  shipped: 'Enviado',
-  ready_for_pickup: 'Listo para retirar',
-  delivered: 'Entregado',
-  cancelled: 'Cancelado',
 }
 
 const money = new Intl.NumberFormat('es-AR', {
@@ -66,21 +44,6 @@ function formatWhen(value: string | null | undefined): string {
 
 function formatDealValue(cents: number): string {
   return money.format(cents / 100)
-}
-
-function formatOrderTotal(total: string, currency: string): string {
-  const amount = Number(total)
-  if (!Number.isFinite(amount)) return total
-  try {
-    return new Intl.NumberFormat('es-AR', {
-      style: 'currency',
-      currency: currency || 'ARS',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    }).format(amount)
-  } catch {
-    return `${total} ${currency}`
-  }
 }
 
 type SectionId = 'datos' | 'etiquetas' | 'conversaciones' | 'ventas' | 'turnos' | 'tareas' | 'pedidos'
@@ -553,75 +516,34 @@ export function ContactCard({ contactId, variant, onChanged }: ContactCardProps)
     </SectionShell>
   )
 
+  const openDeals = contact.deals.filter((deal) => deal.stage !== 'won' && deal.stage !== 'lost')
   const historyBlocks = (
     <>
-      <SectionShell
-        id="conversaciones"
-        title="Conversaciones"
-        count={contact.conversations.length}
-        collapsible={collapsible}
-        defaultOpen={false}
-      >
-        {contact.conversations.length === 0 ? (
-          <p className="muted">Sin conversaciones</p>
-        ) : (
-          <ul className="contact-card-list">
-            {contact.conversations.map((row) => (
-              <li key={row.id}>
-                <Link className="table-link" to={`/bandeja?conversation=${row.id}`}>
-                  {CHANNEL_LABEL[row.channelType] ?? row.channelType}
-                </Link>
-                <span className="muted">
-                  {CONV_STATUS_LABEL[row.status] ?? row.status}
-                  {row.lastMessageAt ? ` · ${formatWhen(row.lastMessageAt)}` : ''}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </SectionShell>
-
+      <ContactHistory
+        contact={contact}
+        variant={variant}
+        onLinksChanged={() => {
+          setReloadKey((key) => key + 1)
+        }}
+      />
       <SectionShell
         id="ventas"
-        title="Ventas"
-        count={contact.deals.length}
+        title="Oportunidades abiertas"
+        count={openDeals.length}
         collapsible={collapsible}
         defaultOpen={false}
       >
-        {contact.deals.length === 0 ? (
-          <p className="muted">Sin oportunidades</p>
+        {openDeals.length === 0 ? (
+          <p className="muted">Sin oportunidades abiertas</p>
         ) : (
           <ul className="contact-card-list">
-            {contact.deals.map((deal) => (
+            {openDeals.map((deal) => (
               <li key={deal.id}>
                 <Link className="table-link" to={`/pipeline?deal=${deal.id}`}>
                   {deal.title}
                 </Link>
                 <span className="muted">
                   {STAGE_LABEL[deal.stage] ?? deal.stage} · {formatDealValue(deal.value)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </SectionShell>
-
-      <SectionShell
-        id="turnos"
-        title="Turnos"
-        count={contact.appointments.length}
-        collapsible={collapsible}
-        defaultOpen={false}
-      >
-        {contact.appointments.length === 0 ? (
-          <p className="muted">Sin turnos</p>
-        ) : (
-          <ul className="contact-card-list">
-            {contact.appointments.map((appt) => (
-              <li key={appt.id}>
-                <span>{appt.title}</span>
-                <span className="muted">
-                  {APPT_STATUS_LABEL[appt.status] ?? appt.status} · {formatWhen(appt.scheduledAt)}
                 </span>
               </li>
             ))}
@@ -660,29 +582,6 @@ export function ContactCard({ contactId, variant, onChanged }: ContactCardProps)
         )}
       </SectionShell>
 
-      {contact.orders.length > 0 ? (
-        <SectionShell
-          id="pedidos"
-          title="Pedidos"
-          count={contact.orders.length}
-          collapsible={collapsible}
-          defaultOpen={false}
-        >
-          <ul className="contact-card-list">
-            {contact.orders.map((order) => (
-              <li key={order.id}>
-                <Link className="table-link" to={`/tienda/pedidos/${order.id}`}>
-                  Pedido #{order.number}
-                </Link>
-                <span className="muted">
-                  {ORDER_STATUS_LABEL[order.status] ?? order.status} ·{' '}
-                  {formatOrderTotal(order.total, order.currency)} · {formatWhen(order.createdAt)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </SectionShell>
-      ) : null}
     </>
   )
 

@@ -11,7 +11,8 @@ function truncateDeliveryError(message: string, max = 500): string {
 }
 
 export interface OutboundMessageDependencies {
-  sendWhatsApp?: (tenantId: string, to: string, content: string) => Promise<void>;
+  /** channelId: el número por el que entró la conversación. */
+  sendWhatsApp?: (tenantId: string, to: string, content: string, channelId: string) => Promise<void>;
   sendEmail?: (
     tenantId: string,
     to: string,
@@ -67,7 +68,7 @@ export async function processOutboundMessageJob(
       deliverySubject: true,
       conversation: {
         select: {
-          channel: { select: { type: true } },
+          channel: { select: { id: true, type: true } },
           contact: { select: { externalId: true } },
         },
       },
@@ -121,8 +122,9 @@ export async function processOutboundMessageJob(
       }
       const send =
         deps.sendWhatsApp ??
-        ((id: string, to: string, body: string) => whatsAppAdapter.sendMessage(id, to, body));
-      await send(tenantId, externalIdRaw, message.content);
+        ((_tenantId: string, to: string, body: string, channelId: string) =>
+          whatsAppAdapter.sendFromChannel(channelId, to, body));
+      await send(tenantId, externalIdRaw, message.content, message.conversation.channel.id);
     } else {
       if (!externalIdRaw?.trim()) {
         await failUnrecoverable('Email del contacto inválido');

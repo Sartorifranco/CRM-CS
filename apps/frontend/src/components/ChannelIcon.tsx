@@ -1,10 +1,11 @@
-export type ChannelKind = 'whatsapp' | 'email' | 'webchat' | 'telegram'
+export type ChannelKind = 'whatsapp' | 'email' | 'webchat' | 'telegram' | 'mercadolibre'
 
 const CHANNEL_CLASS: Record<ChannelKind, string> = {
   whatsapp: 'ch-wa',
   telegram: 'ch-tg',
   email: 'ch-em',
   webchat: 'ch-web',
+  mercadolibre: 'ch-ml',
 }
 
 export const CHANNEL_LABEL: Record<ChannelKind, string> = {
@@ -12,6 +13,7 @@ export const CHANNEL_LABEL: Record<ChannelKind, string> = {
   telegram: 'Telegram',
   email: 'Email',
   webchat: 'Chat web',
+  mercadolibre: 'Mercado Libre',
 }
 
 function Glyph({ channel }: { channel: ChannelKind }) {
@@ -33,6 +35,13 @@ function Glyph({ channel }: { channel: ChannelKind }) {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
           <rect x="3" y="6" width="18" height="12" rx="2" />
           <path d="M3 7l9 6 9-6" />
+        </svg>
+      )
+    case 'mercadolibre':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+          <path d="M5 8h14l-1.2 11H6.2z" />
+          <path d="M9 8V6.5a3 3 0 0 1 6 0V8" />
         </svg>
       )
     case 'webchat':

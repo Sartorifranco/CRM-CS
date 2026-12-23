@@ -1,17 +1,21 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useToast } from '../context/ToastContext.tsx'
+import { QuoteEditor, type QuoteEditorTarget } from './QuoteEditor.tsx'
+import { QUOTE_STATUS_LABEL, QUOTE_STATUS_TAG, formatCents } from '../lib/quoteText.ts'
 import { FollowUpTaskForm } from './FollowUpTaskForm.tsx'
 import {
   ApiError,
   getAuditLog,
   getTasks,
+  listQuotes,
   updateDeal,
   updateTask,
   type AuditLogEntry,
   type Deal,
   type DealStage,
   type FollowUpTask,
+  type Quote,
 } from '../lib/api.ts'
 import { contactDisplayName, contactSecondaryId } from '../lib/contactLabel.ts'
 
@@ -47,6 +51,9 @@ function formatAuditAction(action: string): string {
     'deal.stage_changed': 'Cambio de etapa',
     'deal.assigned': 'Responsable asignado',
     'deal.deleted': 'Negocio borrado',
+    'quote.sent': 'Presupuesto enviado',
+    'quote.accepted': 'Presupuesto aceptado',
+    'quote.rejected': 'Presupuesto rechazado',
   }
   return labels[action] ?? action
 }
@@ -75,6 +82,18 @@ export function DealDrawer({ deal, team, onClose, onUpdated }: DealDrawerProps) 
   const [history, setHistory] = useState<AuditLogEntry[]>([])
   const [showTaskForm, setShowTaskForm] = useState(false)
   const [loadingExtra, setLoadingExtra] = useState(true)
+  const [quotes, setQuotes] = useState<Quote[]>([])
+  const [quoteTarget, setQuoteTarget] = useState<QuoteEditorTarget | null>(null)
+
+  const loadQuotes = useCallback(() => {
+    listQuotes({ dealId: deal.id })
+      .then(setQuotes)
+      .catch(() => setQuotes([]))
+  }, [deal.id])
+
+  useEffect(() => {
+    loadQuotes()
+  }, [loadQuotes])
 
   useEffect(() => {
     setTitle(deal.title)
@@ -115,7 +134,8 @@ export function DealDrawer({ deal, team, onClose, onUpdated }: DealDrawerProps) 
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
+      // Con el presupuesto abierto, Escape cierra solo ese.
+      if (event.key === 'Escape' && !quoteTarget) {
         onClose()
       }
     }
@@ -126,7 +146,7 @@ export function DealDrawer({ deal, team, onClose, onUpdated }: DealDrawerProps) 
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = previous
     }
-  }, [onClose])
+  }, [onClose, quoteTarget])
 
   async function save(patch: Parameters<typeof updateDeal>[1]) {
     setSaving(true)
@@ -180,6 +200,7 @@ export function DealDrawer({ deal, team, onClose, onUpdated }: DealDrawerProps) 
   const secondaryId = contactSecondaryId(deal.contact, deal.contact.channelType)
 
   return (
+    <>
     <div className="drawer-backdrop" onMouseDown={onClose}>
       <aside
         className="deal-drawer"
@@ -278,6 +299,31 @@ export function DealDrawer({ deal, team, onClose, onUpdated }: DealDrawerProps) 
 
         <section className="deal-drawer-section">
           <div className="deal-drawer-section-h">
+            <h3 className="h3">Presupuestos</h3>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setQuoteTarget({ dealId: deal.id, contactName: deal.contact.name })}
+            >
+              Nuevo
+            </button>
+          </div>
+          {quotes.length === 0 ? <p className="muted">Sin presupuestos todavía.</p> : null}
+          <ul className="deal-drawer-list">
+            {quotes.map((quote) => (
+              <li key={quote.id}>
+                <button type="button" className="deal-quote-row" onClick={() => setQuoteTarget({ quoteId: quote.id })}>
+                  <span>N.º {quote.number}</span>
+                  <span className="num">{formatCents(quote.total)}</span>
+                  <span className={QUOTE_STATUS_TAG[quote.displayStatus]}>{QUOTE_STATUS_LABEL[quote.displayStatus]}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="deal-drawer-section">
+          <div className="deal-drawer-section-h">
             <h3 className="h3">Tareas</h3>
             <button
               type="button"
@@ -344,5 +390,14 @@ export function DealDrawer({ deal, team, onClose, onUpdated }: DealDrawerProps) 
         </section>
       </aside>
     </div>
+    <QuoteEditor
+      target={quoteTarget}
+      onClose={() => setQuoteTarget(null)}
+      onChanged={() => {
+        loadQuotes()
+        getTasks({ dealId: deal.id }).then(setTasks).catch(() => undefined)
+      }}
+    />
+    </>
   )
 }

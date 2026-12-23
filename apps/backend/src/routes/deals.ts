@@ -70,6 +70,7 @@ function serializeDeal(row: DealRow) {
   const { contact, ...rest } = row;
   return {
     ...rest,
+    value: Number(rest.value),
     contact: {
       id: contact.id,
       name: contact.name,
@@ -94,7 +95,7 @@ const createBodySchema = {
   properties: {
     contactId: { type: 'string', pattern: UUID_PATTERN },
     title: { type: 'string', minLength: 1, maxLength: 200 },
-    value: { type: 'integer', minimum: 0, maximum: 2147483647 },
+    value: { type: 'integer', minimum: 0, maximum: 9_000_000_000_000 },
     stage: { type: 'string', enum: [...DEAL_STAGES] },
     conversationId: { type: 'string', pattern: UUID_PATTERN },
     notes: { type: 'string', maxLength: 20000 },
@@ -106,7 +107,7 @@ const updateBodySchema = {
   additionalProperties: false,
   properties: {
     title: { type: 'string', minLength: 1, maxLength: 200 },
-    value: { type: 'integer', minimum: 0, maximum: 2147483647 },
+    value: { type: 'integer', minimum: 0, maximum: 9_000_000_000_000 },
     stage: { type: 'string', enum: [...DEAL_STAGES] },
     notes: { type: 'string', maxLength: 20000 },
     assignedUserId: {
@@ -240,7 +241,7 @@ export async function registerDealRoutes(app: FastifyInstance): Promise<void> {
                 contactId: contact.id,
                 conversationId: request.body.conversationId ?? null,
                 title,
-                value: request.body.value,
+                value: BigInt(request.body.value),
                 stage,
                 notes: request.body.notes ?? '',
                 closedAt: isClosedStage(stage) ? new Date() : null,
@@ -335,7 +336,7 @@ export async function registerDealRoutes(app: FastifyInstance): Promise<void> {
             data.title = title;
           }
           if (request.body.value !== undefined) {
-            data.value = request.body.value;
+            data.value = BigInt(request.body.value);
           }
           if (request.body.notes !== undefined) {
             data.notes = request.body.notes;

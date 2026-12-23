@@ -8,7 +8,7 @@ const DEFAULT_DAYS = 7;
 const MAX_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const CHANNELS = ['whatsapp', 'email', 'webchat', 'telegram'] as const;
+const CHANNELS = ['whatsapp', 'email', 'webchat', 'telegram', 'mercadolibre'] as const;
 
 type ChannelKey = (typeof CHANNELS)[number];
 
@@ -21,6 +21,7 @@ interface ChannelCounts {
   email: number;
   webchat: number;
   telegram: number;
+  mercadolibre: number;
 }
 
 interface DayRow {
@@ -136,11 +137,11 @@ async function wonTotals(tenantId: string, from: Date, to: Date) {
     _sum: { value: true },
     _count: { _all: true },
   });
-  return { count: result._count._all, value: result._sum.value ?? 0 };
+  return { count: result._count._all, value: Number(result._sum.value ?? 0) };
 }
 
 function emptyChannels(): ChannelCounts {
-  return { whatsapp: 0, email: 0, webchat: 0, telegram: 0 };
+  return { whatsapp: 0, email: 0, webchat: 0, telegram: 0, mercadolibre: 0 };
 }
 
 function isChannel(value: string): value is ChannelKey {
@@ -338,7 +339,7 @@ export async function registerMetricsRoutes(app: FastifyInstance): Promise<void>
           byDay,
           pipeline: {
             openCount,
-            openValue: openSum._sum?.value ?? 0,
+            openValue: Number(openSum._sum?.value ?? 0),
             wonCount: won.count,
             wonValue: won.value,
           },

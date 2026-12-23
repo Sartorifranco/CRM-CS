@@ -91,6 +91,7 @@ function ConversationCard({
         <span>
           {when ? `${when} · ` : ''}
           {CHANNEL_LABEL[conversation.channelType]}
+          {conversation.channelName ? ` ${conversation.channelName}` : ''}
         </span>
         {attention ? (
           <span className="ic">

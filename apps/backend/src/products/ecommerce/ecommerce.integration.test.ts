@@ -6,6 +6,7 @@ import { after, afterEach, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from '../../db/prisma';
 import { LocalDiskStorage, setMediaStorageForTests } from './media-storage';
+import { TEST_PASSWORD } from '../../test-support/passwords';
 
 /**
  * Tests de integración del catálogo e-commerce (fase E1).
@@ -56,7 +57,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
       companyName,
       name: 'Admin',
       email,
-      password: 'Sup3rSecret123',
+      password: TEST_PASSWORD,
       acceptedTerms: true,
     },
   });

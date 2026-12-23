@@ -5,8 +5,8 @@ const QR_TTL_SECONDS = 90;
 
 let redis: Redis | undefined;
 
-function qrKey(tenantId: string): string {
-  return `whatsapp:qr:${tenantId}`;
+function qrKey(channelId: string): string {
+  return `whatsapp:qr:${channelId}`;
 }
 
 async function getRedis(): Promise<Redis> {
@@ -19,19 +19,19 @@ async function getRedis(): Promise<Redis> {
   return redis;
 }
 
-export async function saveQr(tenantId: string, dataUrl: string): Promise<void> {
+export async function saveQr(channelId: string, dataUrl: string): Promise<void> {
   const client = await getRedis();
-  await client.set(qrKey(tenantId), dataUrl, 'EX', QR_TTL_SECONDS);
+  await client.set(qrKey(channelId), dataUrl, 'EX', QR_TTL_SECONDS);
 }
 
-export async function readQr(tenantId: string): Promise<string | null> {
+export async function readQr(channelId: string): Promise<string | null> {
   const client = await getRedis();
-  return client.get(qrKey(tenantId));
+  return client.get(qrKey(channelId));
 }
 
-export async function clearQr(tenantId: string): Promise<void> {
+export async function clearQr(channelId: string): Promise<void> {
   const client = await getRedis();
-  await client.del(qrKey(tenantId));
+  await client.del(qrKey(channelId));
 }
 
 export async function closeQrRedis(): Promise<void> {

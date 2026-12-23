@@ -5,6 +5,7 @@ import type { GenerateReplyOptions, ModelRequest } from '../ai/AIEngineService';
 import { prisma } from '../db/prisma';
 import { handleIncomingMessage } from '../channels/message-router';
 import { getAiReplyQueue } from '../queues/ai-reply';
+import { TEST_PASSWORD } from '../test-support/passwords';
 
 process.env.JWT_SECRET ??= 'test-secret-para-integration-tests';
 
@@ -30,7 +31,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
   const res = await app.inject({
     method: 'POST',
     url: '/auth/register',
-    payload: { companyName, name: 'Admin', email, password: 'Sup3rSecret123', acceptedTerms: true },
+    payload: { companyName, name: 'Admin', email, password: TEST_PASSWORD, acceptedTerms: true },
   });
   assert.equal(res.statusCode, 201, `register falló: ${res.body}`);
   const body = res.json<{ token: string }>();
@@ -398,7 +399,7 @@ describe('perfiles de agente (integración)', () => {
     assert.ok(request);
     assert.deepEqual(request.tools?.map((tool) => tool.name), ['derivar_a_persona']);
     assert.match(request.system, /Respondé el horario de atención/);
-    assert.match(request.system, /por webchat/);
+    assert.match(request.system, /por el chat de la web/);
     assert.match(request.system, /Simulación/);
     assert.deepEqual(request.messages, [
       { role: 'user', content: '¿A qué hora abren?' },

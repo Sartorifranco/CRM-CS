@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from '../db/prisma';
 import { recordAudit, setAuditInsertForTests } from '../lib/audit-log';
+import { TEST_PASSWORD } from '../test-support/passwords';
 
 process.env.JWT_SECRET ??= 'test-secret-para-integration-tests';
 
@@ -20,7 +21,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
   const res = await app.inject({
     method: 'POST',
     url: '/auth/register',
-    payload: { companyName, name: 'Admin', email, password: 'Sup3rSecret123', acceptedTerms: true },
+    payload: { companyName, name: 'Admin', email, password: TEST_PASSWORD, acceptedTerms: true },
   });
   assert.equal(res.statusCode, 201, `register falló: ${res.body}`);
   const body = res.json<{ token: string }>();

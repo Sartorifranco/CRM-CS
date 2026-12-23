@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { AgentAutonomyLevel } from '@prisma/client';
 import { decideMediaReply, mediaTranscriptLabel } from './media-reply';
+import { customerHistoryForAi } from '../lib/contact-history';
 import { prisma } from '../db/prisma';
 import {
   buildTools,
@@ -42,6 +43,8 @@ export interface ReplyContext {
   channelType: string;
   contactName: string;
   contactExternalId: string | null;
+  /** Compras y presupuestos anteriores del cliente, ya resumidos. */
+  customerHistory?: string | null;
   actionsEnabled: boolean;
   enabledBuiltInActions: string[];
   customActions: CustomActionSummary[];
@@ -374,6 +377,14 @@ function formatDerivarRules(settings: ReturnType<typeof readAssistantSettings>):
   return lines.join('\n');
 }
 
+const CHANNEL_NAMES: Record<string, string> = {
+  whatsapp: 'WhatsApp',
+  email: 'email',
+  webchat: 'el chat de la web',
+  telegram: 'Telegram',
+  mercadolibre: 'Mercado Libre',
+};
+
 function buildIdentityBlock(
   context: ReplyContext,
   settings: ReturnType<typeof readAssistantSettings>,
@@ -381,7 +392,7 @@ function buildIdentityBlock(
   const nombre = settings.nombreAsistente || 'el asistente virtual';
   const tenantName = context.tenantName.trim() || 'la empresa';
   const lines: string[] = [
-    `Sos ${nombre} de ${tenantName}. Respondés mensajes de clientes por ${context.channelType}.`,
+    `Sos ${nombre} de ${tenantName}. Respondés mensajes de clientes por ${CHANNEL_NAMES[context.channelType] ?? context.channelType}.`,
   ];
   if (settings.tono === 'cercano') {
     lines.push('Hablás de forma cálida y breve.');
@@ -400,6 +411,22 @@ function buildIdentityBlock(
       'si no está en la información de abajo, decí que lo consultás con el equipo.',
   );
   return lines.join(' ');
+}
+
+/** Reglas propias de cada canal que, si no se cumplen, el canal rechaza o sanciona. */
+export function channelRulesFor(channelType: string): string | null {
+  if (channelType === 'mercadolibre') {
+    return [
+      'Reglas de Mercado Libre (obligatorias):',
+      '- La primera línea de cada pregunta dice de qué publicación es, con precio y stock: usalos.',
+      '- No pases teléfonos, emails, direcciones web, redes ni WhatsApp, ni invites a comprar por',
+      '  fuera de Mercado Libre: Mercado Libre bloquea la respuesta y sanciona la cuenta.',
+      '- Si la consulta necesita hablarse por otro medio, derivá a una persona.',
+      '- Respuestas a preguntas: hasta 2000 caracteres. Mensajes de una compra: breves, idealmente',
+      '  menos de 350 caracteres.',
+    ].join('\n');
+  }
+  return null;
 }
 
 function buildSystemPrompt(
@@ -425,8 +452,16 @@ function buildSystemPrompt(
     parts.push(`Instrucciones adicionales:\n${prompt}`);
   }
 
+  const channelRules = channelRulesFor(context.channelType);
+  if (channelRules) {
+    parts.push(channelRules);
+  }
+
   parts.push(formatDerivarRules(settings));
   parts.push(contactLine(context.contactName, context.contactExternalId));
+  if (context.customerHistory) {
+    parts.push(context.customerHistory);
+  }
 
   if (transcript.humanIntervened) {
     const detail =
@@ -510,7 +545,7 @@ async function loadDefaultContext(conversationId: string): Promise<ReplyContext>
     throw new Error(`Conversación no encontrada: ${conversationId}`);
   }
 
-  const [latestMessages, agentProfile] = await Promise.all([
+  const [latestMessages, agentProfile, customerHistory] = await Promise.all([
     prisma.message.findMany({
       where: { conversationId },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -521,6 +556,8 @@ async function loadDefaultContext(conversationId: string): Promise<ReplyContext>
           where: { id: conversation.agentProfileId, tenantId: conversation.tenantId },
         })
       : Promise.resolve(null),
+    // Si falla, la IA responde igual: el historial ayuda, no es imprescindible.
+    customerHistoryForAi(conversation.tenantId, conversation.contactId).catch(() => null),
   ]);
 
   // Las acciones solo existen para perfiles que resuelven solos: con aprobación o escalada
@@ -570,6 +607,7 @@ async function loadDefaultContext(conversationId: string): Promise<ReplyContext>
     channelType: conversation.channel.type,
     contactName: conversation.contact.name,
     contactExternalId: conversation.contact.externalId,
+    customerHistory,
   };
 }
 

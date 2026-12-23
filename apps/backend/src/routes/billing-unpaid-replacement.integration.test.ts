@@ -5,6 +5,7 @@ import { prisma } from '../db/prisma';
 import type { FetchLike } from '../lib/mercadopago';
 import { setBillingMpFetch, processBillingCycle } from '../platform/billing-sync';
 import { quote, type QuoteItemInput } from '../platform/plans';
+import { TEST_PASSWORD } from '../test-support/passwords';
 
 /**
  * Suscripción ya pagada, cancelada, y un checkout de reemplazo que nadie autoriza.
@@ -16,10 +17,11 @@ process.env.JWT_SECRET ??= 'test-secret-para-integration-tests';
 process.env.MP_PLATFORM_ACCESS_TOKEN = 'TEST-MP-PLATFORM-TOKEN';
 process.env.PUBLIC_APP_URL = 'https://app.kora.test';
 
-const PAID_PERIOD_END = '2026-12-20T00:00:00.000Z';
+// Siempre en el futuro: con una fecha fija la prueba se rompía sola al pasar ese día.
+const PAID_PERIOD_END = new Date(Math.floor(Date.now() / 86_400_000 + 20) * 86_400_000).toISOString();
 const PAST_PERIOD_END = '2026-12-01T00:00:00.000Z';
-const UNPAID_NEXT_PAYMENT = '2027-12-20T00:00:00.000Z';
-const AUTHORIZED_NEXT_PAYMENT = '2027-01-20T00:00:00.000Z';
+const UNPAID_NEXT_PAYMENT = new Date(Math.floor(Date.now() / 86_400_000 + 365) * 86_400_000).toISOString();
+const AUTHORIZED_NEXT_PAYMENT = new Date(Math.floor(Date.now() / 86_400_000 + 50) * 86_400_000).toISOString();
 
 const PAID_ITEMS: QuoteItemInput[] = [
   { product: 'crm', plan: 'escala' },
@@ -148,7 +150,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
   const res = await app.inject({
     method: 'POST',
     url: '/auth/register',
-    payload: { companyName, name: 'Admin', email, password: 'Sup3rSecret123', acceptedTerms: true },
+    payload: { companyName, name: 'Admin', email, password: TEST_PASSWORD, acceptedTerms: true },
   });
   assert.equal(res.statusCode, 201, `register falló: ${res.body}`);
   const token = res.json<{ token: string }>().token;

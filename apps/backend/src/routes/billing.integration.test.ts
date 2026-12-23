@@ -7,6 +7,7 @@ import { setBillingMpFetch, syncSubscription, runBillingCycle } from '../platfor
 import { quote } from '../platform/plans';
 import { processAiReplyJob } from '../workers/ai-reply.worker';
 import { getAiReplyQueue } from '../queues/ai-reply';
+import { TEST_PASSWORD } from '../test-support/passwords';
 
 /**
  * Tests de integración del billing con Mercado Pago (fetch mockeado).
@@ -17,7 +18,8 @@ process.env.JWT_SECRET ??= 'test-secret-para-integration-tests';
 process.env.MP_PLATFORM_ACCESS_TOKEN = 'TEST-MP-PLATFORM-TOKEN';
 process.env.PUBLIC_APP_URL = 'https://app.kora.test';
 
-const PERIOD_END = new Date('2026-12-19T00:00:00.000Z');
+// Siempre en el futuro: con una fecha fija la prueba se rompía sola al pasar ese día.
+const PERIOD_END = new Date(Math.floor(Date.now() / 86_400_000 + 20) * 86_400_000);
 
 function unique(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2)}`;
@@ -111,7 +113,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
   const res = await app.inject({
     method: 'POST',
     url: '/auth/register',
-    payload: { companyName, name: 'Admin', email, password: 'Sup3rSecret123', acceptedTerms: true },
+    payload: { companyName, name: 'Admin', email, password: TEST_PASSWORD, acceptedTerms: true },
   });
   assert.equal(res.statusCode, 201, `register falló: ${res.body}`);
   const token = res.json<{ token: string }>().token;

@@ -28,7 +28,7 @@ export interface IncomingMessage {
 export type OwnMessage = IncomingMessage;
 
 export interface ChannelAdapter {
-  type: 'whatsapp' | 'email' | 'webchat' | 'telegram';
+  type: 'whatsapp' | 'email' | 'webchat' | 'telegram' | 'mercadolibre';
   connect(tenantId: string, config: unknown): Promise<void>;
   disconnect(tenantId: string): Promise<void>;
   sendMessage(tenantId: string, externalContactId: string, content: string): Promise<void>;

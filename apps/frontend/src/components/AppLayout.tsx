@@ -186,6 +186,7 @@ type NavIconName =
   | 'home'
   | 'inbox'
   | 'pipeline'
+  | 'quotes'
   | 'tasks'
   | 'appointments'
   | 'campaigns'
@@ -219,6 +220,7 @@ const CRM_NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { to: '/bandeja', label: 'Conversaciones', end: false, icon: 'inbox' },
       { to: '/contactos', label: 'Contactos', end: false, icon: 'contacts' },
       { to: '/pipeline', label: 'Ventas', end: false, icon: 'pipeline' },
+      { to: '/presupuestos', label: 'Presupuestos', end: false, icon: 'quotes' },
       { to: '/turnos', label: 'Turnos', end: false, icon: 'appointments' },
       { to: '/tareas', label: 'Tareas', end: false, icon: 'tasks' },
       { to: '/campanas', label: 'Campañas', end: false, icon: 'campaigns' },
@@ -268,6 +270,8 @@ function notificationIcon(type: NotificationType): string {
       return '◷'
     case 'pending_ai':
       return '✦'
+    case 'quote_accepted':
+      return '$'
   }
 }
 
@@ -303,6 +307,14 @@ function NavIcon({ name }: { name: NavIconName }) {
       return (
         <svg {...iconProps}>
           <path d="M4 5h16l-6.2 7.2V19L10.5 20.2v-8L4 5z" />
+        </svg>
+      )
+    case 'quotes':
+      return (
+        <svg {...iconProps}>
+          <path d="M7 3.5h7.5L18 7v13.5H7z" />
+          <path d="M14.5 3.5V7H18" />
+          <path d="M10 11h5M10 14.5h5M10 18h3" />
         </svg>
       )
     case 'tasks':

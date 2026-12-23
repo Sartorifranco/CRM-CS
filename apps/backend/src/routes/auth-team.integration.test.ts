@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
+import { TEST_PASSWORD, OTHER_TEST_PASSWORD } from '../test-support/passwords';
 
 /**
  * Tests de integración contra una Postgres real (requieren DATABASE_URL
@@ -25,7 +26,7 @@ async function registerTenant(app: FastifyInstance, companyName: string) {
   const res = await app.inject({
     method: 'POST',
     url: '/auth/register',
-    payload: { companyName, name: 'Admin', email, password: 'Sup3rSecret123', acceptedTerms: true },
+    payload: { companyName, name: 'Admin', email, password: TEST_PASSWORD, acceptedTerms: true },
   });
   assert.equal(res.statusCode, 201, `register falló: ${res.body}`);
   const body = res.json<{ token: string }>();
@@ -51,7 +52,7 @@ describe('auth + equipo (integración)', () => {
         companyName: 'Sin Terminos',
         name: 'Admin',
         email,
-        password: 'Sup3rSecret123',
+        password: TEST_PASSWORD,
       },
     });
     assert.equal(withoutField.statusCode, 400);
@@ -63,7 +64,7 @@ describe('auth + equipo (integración)', () => {
         companyName: 'Sin Terminos',
         name: 'Admin',
         email,
-        password: 'Sup3rSecret123',
+        password: TEST_PASSWORD,
         acceptedTerms: false,
       },
     });
@@ -79,7 +80,7 @@ describe('auth + equipo (integración)', () => {
     const login = await app.inject({
       method: 'POST',
       url: '/auth/login',
-      payload: { email, password: 'Sup3rSecret123' },
+      payload: { email, password: TEST_PASSWORD },
     });
     assert.equal(login.statusCode, 200);
 
@@ -124,21 +125,21 @@ describe('auth + equipo (integración)', () => {
       method: 'POST',
       url: '/auth/change-password',
       headers: { authorization: `Bearer ${token}` },
-      payload: { currentPassword: 'Sup3rSecret123', newPassword: 'NuevaPass123' },
+      payload: { currentPassword: TEST_PASSWORD, newPassword: OTHER_TEST_PASSWORD },
     });
     assert.equal(change.statusCode, 200);
 
     const loginOld = await app.inject({
       method: 'POST',
       url: '/auth/login',
-      payload: { email, password: 'Sup3rSecret123' },
+      payload: { email, password: TEST_PASSWORD },
     });
     assert.equal(loginOld.statusCode, 401);
 
     const loginNew = await app.inject({
       method: 'POST',
       url: '/auth/login',
-      payload: { email, password: 'NuevaPass123' },
+      payload: { email, password: OTHER_TEST_PASSWORD },
     });
     assert.equal(loginNew.statusCode, 200);
   });
